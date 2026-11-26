@@ -251,6 +251,22 @@ def test_detail_404s_for_a_missing_trip(db, client, tt_env):
     assert status == 404
 
 
+def test_detail_includes_created_at(db, client, tt_env):
+    """UAT finding (2026-11-27): the print page's electronic-approval
+    footer needs the request date to show under 'Requested By' (in
+    place of the old 'Electronically Approved' line), but this
+    endpoint never serialized created_at at all -- every other
+    transaction module (MO, Purchase Request) already does."""
+    _set_param(db, "REQUIRE_DRIVER_FROM_MASTER", "NO")
+    _status, body = _post(client, "/api/v1/trip-tickets",
+                          _token(client),
+                          _payload(tt_env, driver_name_manual="Ad Hoc"))
+    status, detail = _get(
+        client, f"/api/v1/trip-tickets/{body['id']}", _token(client))
+    assert status == 200, detail
+    assert detail.get("created_at"), detail
+
+
 def test_list_shows_created_trips(db, client, tt_env):
     _set_param(db, "REQUIRE_DRIVER_FROM_MASTER", "NO")
     _post(client, "/api/v1/trip-tickets", _token(client),

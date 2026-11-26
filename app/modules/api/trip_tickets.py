@@ -104,6 +104,7 @@ def _trip_json(t, *, detail=False, api_user=None):
         "display_status": resolve_display_status(
             t.status, getattr(t, "approval_instance", None)),
         "requested_by": t.requester.username if t.requester else None,
+        "created_at": _iso(getattr(t, "created_at", None)),
     }
     if detail:
         from app.modules.api.company_letterhead import company_letterhead

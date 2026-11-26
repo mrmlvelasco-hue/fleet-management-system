@@ -88,6 +88,7 @@ def _reg_json(r, *, detail=False, api_user=None):
             r.status, getattr(r, "approval_instance", None)),
         "is_historical": r.is_historical,
         "requested_by": r.requester.username if r.requester else None,
+        "created_at": _iso(getattr(r, "created_at", None)),
         # Transient, non-persisted: set by complete() only when an
         # OR-number OCR mismatch was detected but
         # OR_NUMBER_OCR_MISMATCH_BLOCKS_COMPLETION is off (warn-only,

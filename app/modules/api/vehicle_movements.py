@@ -100,6 +100,7 @@ def _mv_json(mv, *, detail=False, api_user=None):
         "display_status": resolve_display_status(
             mv.status, getattr(mv, "approval_instance", None)),
         "requested_by": mv.requester.username if mv.requester else None,
+        "created_at": _iso(getattr(mv, "created_at", None)),
     }
     if detail:
         from app.modules.api.company_letterhead import company_letterhead

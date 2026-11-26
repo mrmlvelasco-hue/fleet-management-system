@@ -115,6 +115,19 @@ def test_create_requires_the_create_permission(db, client, vm_env):
     assert status == 403
 
 
+def test_detail_includes_created_at(db, client, vm_env):
+    """UAT finding (2026-11-27): the print page's electronic-approval
+    footer needs the request date under 'Released By', but this
+    endpoint never serialized created_at -- MO and Purchase Request
+    already do."""
+    _status, body = _post(client, "/api/v1/vehicle-movements",
+                          _token(client), _payload(vm_env))
+    status, detail = _get(
+        client, f"/api/v1/vehicle-movements/{body['id']}", _token(client))
+    assert status == 200, detail
+    assert detail.get("created_at"), detail
+
+
 def test_submit_succeeds_on_a_fresh_draft(db, client, vm_env):
     """Regression: the shared _lifecycle dispatcher forwarded remarks
     to every action including submit(), which only ever accepted
