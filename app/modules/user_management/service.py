@@ -113,8 +113,19 @@ class UserService:
         db.session.commit()
 
     def _assign_roles(self, user, role_ids):
+        # include_inactive=True deliberately. update_user() clears and
+        # re-applies the user's whole role list from whatever role_ids
+        # the caller submits; if this looked up active roles only, a
+        # user already holding a role that has since been deactivated
+        # would have it silently dropped on the very next unrelated
+        # save (clear() already ran by the time this runs), even though
+        # deactivating a role must only block NEW assignment, not erase
+        # one that already exists. The picker that builds role_ids is
+        # what keeps a deactivated role from being offered to anyone
+        # who doesn't already hold it -- this method's job is only to
+        # resolve whatever ids it is given, not to re-enforce that rule.
         for rid in role_ids:
-            role = self.roles.get_by_id(rid)
+            role = self.roles.get_by_id(rid, include_inactive=True)
             if role is not None:
                 user.roles.append(role)
         db.session.flush()
@@ -147,13 +158,29 @@ class RoleService:
         return role
 
     def delete_role(self, role_id):
+        """Deactivate a role (soft delete -- Role.is_active = False).
+
+        Role-user assignments are left untouched on purpose: a user
+        already holding this role keeps it, for audit/historical
+        reasons, and simply can no longer have it newly assigned to
+        anyone else (enforced by the role picker hiding inactive roles,
+        and by _assign_roles() preserving one a user already has).
+        """
         role = self.roles.get_by_id(role_id)
         if role is None:
             return
         if role.is_system_role:
-            raise SystemRoleError("System roles cannot be deleted.")
+            raise SystemRoleError("System roles cannot be deactivated.")
         self.roles.soft_delete(role_id)
         db.session.commit()
+
+    def reactivate_role(self, role_id):
+        role = self.roles.get_by_id(role_id, include_inactive=True)
+        if role is None:
+            return None
+        role.is_active = True
+        db.session.commit()
+        return role
 
     def _assign_permissions(self, role: Role, permission_ids):
         for pid in permission_ids:

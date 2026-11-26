@@ -1,0 +1,46 @@
+{# Standard print header -- Enhancement doc item 3.
+
+Shared across every server-rendered print template rather than
+copy-pasted per module (same reasoning as _print_report_context() in
+transactions/routes.py and company_letterhead() in api/company_letterhead.py:
+one definition of what a letterhead contains, so no template can drift
+onto a field name the model doesn't have, and a future change to the
+standard happens once).
+
+Usage, in any print template:
+
+    {% from "print/_header.html" import print_header %}
+    ...
+    {{ print_header(company, logo_data_uri, "MAINTENANCE ORDER",
+                    item.document_number, generated_at) }}
+
+Required macro CSS (include once in the template's own <style> block --
+not inlined here, so each template keeps control of its own page size
+and color accents):
+
+    .std-print-header { text-align: center; border-bottom: 2px solid #0f172a;
+      padding-bottom: 10px; margin-bottom: 14px; }
+    .std-print-header .logo { display: block; max-width: 112px; max-height: 68px;
+      object-fit: contain; margin: 0 auto 6px; }
+    .std-print-header h1 { font-size: 17px; font-weight: 800; margin: 0 0 2px;
+      color: #0f172a; text-transform: uppercase; letter-spacing: 0.02em; }
+    .std-print-header .address { font-size: 11px; color: #475569; }
+    .std-print-header .system-tag { font-size: 10px; color: #64748b;
+      letter-spacing: 0.08em; text-transform: uppercase; margin-top: 2px; }
+    .std-print-title { text-align: center; font-size: 15px; font-weight: 800;
+      letter-spacing: 0.05em; margin: 14px 0 2px; text-transform: uppercase; }
+    .std-print-docno { text-align: center; font-size: 12px; color: #173b70;
+      font-weight: 700; margin: 0 0 4px; }
+    .std-print-meta { text-align: center; font-size: 10px; color: #888; margin: 0 0 14px; }
+#}
+{% macro print_header(company, logo_data_uri, form_title, document_number, generated_at) %}
+<div class="std-print-header">
+  {% if logo_data_uri %}<img class="logo" src="{{ logo_data_uri }}" alt="Company logo">{% endif %}
+  <h1>{{ company.company_name if company else 'Company Name' }}</h1>
+  <div class="address">{{ company.address_line1 if company else '' }}{% if company and company.address_line2 %}, {{ company.address_line2 }}{% endif %}{% if company and company.city %}, {{ company.city }}{% endif %}{% if company and company.country %}, {{ company.country }}{% endif %}</div>
+  <div class="system-tag">Fleet Management System (FMS)</div>
+</div>
+<div class="std-print-title">{{ form_title }}</div>
+{% if document_number %}<div class="std-print-docno">{{ document_number }}</div>{% endif %}
+{% if generated_at %}<div class="std-print-meta">Printed {{ generated_at.strftime('%B %d, %Y %I:%M %p') }}</div>{% endif %}
+{% endmacro %}

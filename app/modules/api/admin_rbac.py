@@ -5,6 +5,7 @@ from app.extensions import db
 from app.modules.api.auth import api_auth_required
 from app.modules.api.pagination import resolve_page_size
 from app.modules.api.routes import bp
+from app.modules.auth.service import max_failed_login_attempts
 
 
 def _bad(message, code=400):
@@ -89,6 +90,7 @@ def _user_json(u, *, detail=False):
             getattr(u, "restrict_to_assigned_vehicles", False)),
         "is_superuser": bool(getattr(u, "is_superuser", False)),
         "failed_login_attempts": u.failed_login_attempts or 0,
+        "is_lockout_exempt": bool(getattr(u, "is_lockout_exempt", False)),
         "last_login_at": (
             u.last_login_at.isoformat() if u.last_login_at else None),
         "roles": [{"id": r.id, "name": r.name} for r in (u.roles or [])],
@@ -137,6 +139,12 @@ def list_users(api_user):
         "page": page,
         "page_size": page_size,
         "pages": max(1, (total + page_size - 1) // page_size),
+        # Live threshold (System Parameters: SECURITY/MAX_FAILED_LOGIN_
+        # ATTEMPTS), not a hardcoded guess -- the React "Locked" badge
+        # used to compare against a literal 5 baked into the frontend,
+        # so an administrator changing the parameter would silently
+        # stop matching what the UI actually displayed.
+        "max_failed_login_attempts": max_failed_login_attempts(),
     })
 
 
@@ -372,6 +380,27 @@ def update_role(api_user, rid):
         old_values={"permission_ids": old_permission_ids},
         new_values={"permission_ids": new_permission_ids}, api_user=api_user)
     return jsonify(_role_json(r, detail=True))
+
+
+@bp.route("/admin/roles/<int:rid>/deactivate", methods=["POST"])
+@api_auth_required("role.delete")
+def deactivate_role(api_user, rid):
+    from app.modules.user_management.service import RoleService, SystemRoleError
+    try:
+        RoleService().delete_role(rid)
+    except SystemRoleError as e:
+        return _conflict(str(e))
+    return jsonify({"ok": True})
+
+
+@bp.route("/admin/roles/<int:rid>/activate", methods=["POST"])
+@api_auth_required("role.create")
+def activate_role(api_user, rid):
+    from app.modules.user_management.service import RoleService
+    r = RoleService().reactivate_role(rid)
+    if r is None:
+        return _not_found("Role")
+    return jsonify(_role_json(r))
 
 
 @bp.route("/admin/permissions", methods=["GET"])

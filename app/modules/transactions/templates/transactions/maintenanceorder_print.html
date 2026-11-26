@@ -5,7 +5,13 @@
   <title>MO {{ item.document_number or 'DRAFT' }}</title>
   <style>
     @page {
-      size: A4 portrait;
+      /* No fixed `size:` -- Chrome's print engine treats an explicit
+         @page size as an override, not a default, and forces every
+         print/PDF to that paper size regardless of what the user picks
+         in the print dialog. The enhancement doc asks this form support
+         BOTH A4 and Letter, so paper size is left to the browser's
+         print dialog; the body's max-width below and the %-based
+         tables already adapt to either without a fixed @page size. */
       margin: 12mm 15mm;
     }
 
@@ -195,38 +201,77 @@
     .status-CANCELLED { background: #6b7280; }
     .status-PENDING_APPROVAL, .status-DRAFT { background: #c2410c; }
 
-    /* Signatures Section */
-    .signatures {
-      display: flex;
-      justify-content: space-between;
-      gap: 16px;
+    /* Electronic Approval Footer -- replaces the old handwritten
+       signature-line section. Physical signature is not required: the
+       document carries the real approval chain (who acted, their role,
+       when), not blank lines a mechanic was expected to sign. */
+    .approval-footer {
       margin-top: 28px;
+      border-top: 2px solid #0f172a;
+      padding-top: 14px;
+    }
+
+    .approval-cols {
+      display: flex;
+      gap: 16px;
       flex-wrap: wrap;
     }
 
+    /* Exactly 3 even columns in the common case (Requester + 2 approval
+       levels, matching the doc's Requested By / Reviewed By / Approved
+       By sample); an approval path configured with more levels adds
+       columns rather than breaking, since the number of levels is a
+       System Administration setting, not a fixed constant. */
     .sig-block {
       text-align: center;
-      flex: 1;
-      min-width: 130px;
+      flex: 1 1 0;
+      min-width: 150px;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      padding: 10px 8px;
+      background: #f8fafc;
     }
 
     .sig-line {
-      border-top: 1px solid #0f172a;
-      margin-top: 40px;
-      padding-top: 4px;
       font-size: 10.5px;
-      font-weight: 600;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
       color: #334155;
+      margin-bottom: 6px;
     }
 
     .sig-name {
       font-weight: 700;
-      font-size: 11px;
-      margin-top: 2px;
+      font-size: 12px;
       color: #0f172a;
     }
 
+    .sig-role {
+      font-size: 10.5px;
+      color: #475569;
+      margin-top: 1px;
+    }
+
     .sig-date {
+      font-size: 10px;
+      color: #64748b;
+      margin-top: 4px;
+    }
+
+    .sig-status {
+      margin-top: 6px;
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+    .sig-status--approved { color: #15803d; }
+    .sig-status--rejected { color: #b91c1c; }
+    .sig-status--pending { color: #b45309; }
+    .sig-status--returned { color: #b45309; }
+
+    .approval-footer-message {
+      text-align: center;
+      margin-top: 12px;
       font-size: 10px;
       color: #64748b;
     }
@@ -236,7 +281,7 @@
       .no-print { display: none !important; }
       body { margin: 0; }
       h6.section { page-break-after: avoid; break-after: avoid; }
-      table.info, table.grid, .signatures, .remarks-box {
+      table.info, table.grid, .approval-footer, .remarks-box {
         page-break-inside: avoid;
         break-inside: avoid;
       }
@@ -452,24 +497,46 @@
   <h6 class="section">Remarks</h6>
   <div class="remarks-box"></div>
 
-  <h6 class="section">Signatures</h6>
-  <div class="signatures">
-    <div class="sig-block">
-      <div class="sig-line">Requested By</div>
-      <div class="sig-name">{{ item.requester.full_name if item.requester else '' }}</div>
-      <div class="sig-date">{{ item.created_at.strftime('%Y-%m-%d') if item.created_at else '' }}</div>
+  <div class="approval-footer">
+    <h6 class="section">Electronic Approval</h6>
+    <div class="approval-cols">
+      <div class="sig-block">
+        <div class="sig-line">Requested By</div>
+        <div class="sig-name">{{ item.requester.full_name if item.requester else '—' }}</div>
+        {% if item.requester and item.requester.roles %}
+        <div class="sig-role">{{ item.requester.roles[0].name }}</div>
+        {% endif %}
+        <div class="sig-date">{{ item.created_at.strftime('%Y-%m-%d %I:%M %p') if item.created_at else '' }}</div>
+        <div class="sig-status sig-status--approved">&#10003; Electronically Approved</div>
+      </div>
+      {% for lvl in approval_chain_data %}
+      <div class="sig-block">
+        {# The approval chain is a configurable N-level path (System
+           Administration -> Approval Configuration), not a fixed
+           Review-then-Approve pair, so there is no stored "stage name"
+           to print as the column header. The last level is always the
+           final sign-off; every level before it is a review step --
+           that convention is what lets a 1-level path read as
+           "Approved By" alone and a longer one still read sensibly,
+           without hardcoding exactly the 3 columns the sample shows. #}
+        <div class="sig-line">{{ "Approved By" if loop.last else "Reviewed By" }}</div>
+        <div class="sig-name">{{ lvl.acted_by_name or '—' }}</div>
+        <div class="sig-role">{{ lvl.approver_label.split(': ', 1)[-1] }}</div>
+        <div class="sig-date">{{ lvl.acted_at.strftime('%Y-%m-%d %I:%M %p') if lvl.acted_at else '' }}</div>
+        {% if lvl.status == 'APPROVED' %}
+        <div class="sig-status sig-status--approved">&#10003; Electronically Approved</div>
+        {% elif lvl.status == 'REJECTED' %}
+        <div class="sig-status sig-status--rejected">&#10007; Rejected</div>
+        {% elif lvl.status == 'RETURNED' %}
+        <div class="sig-status sig-status--returned">&#8617; Returned for Revision</div>
+        {% else %}
+        <div class="sig-status sig-status--pending">Pending</div>
+        {% endif %}
+      </div>
+      {% endfor %}
     </div>
-    {% for lvl in approval_chain_data %}
-      {% if lvl.status == 'APPROVED' %}
-    <div class="sig-block">
-      <div class="sig-line">{{ lvl.approver_label.split(': ', 1)[-1] }}</div>
-      <div class="sig-name">{{ lvl.acted_by_name }}</div>
-      <div class="sig-date">{{ lvl.acted_at.strftime('%Y-%m-%d') if lvl.acted_at else '' }}</div>
-    </div>
-      {% endif %}
-    {% endfor %}
-    <div class="sig-block">
-      <div class="sig-line">Mechanic's Signature</div>
+    <div class="approval-footer-message">
+      This document was electronically approved. Physical signature is not required.
     </div>
   </div>
 

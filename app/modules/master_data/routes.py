@@ -1426,7 +1426,8 @@ def driver_print(did):
     if item is None:
         abort(403)
 
-    company = CompanyProfileService().get()
+    company_svc = CompanyProfileService()
+    company = company_svc.get()
     emergency_contacts = (EmergencyContact.query
                          .filter_by(person_record_id=did, is_active=True)
                          .order_by(EmergencyContact.id).all())
@@ -1437,7 +1438,9 @@ def driver_print(did):
                  if (a.mime_type or "").startswith("image/")), None)
 
     return render_template("master_data/driver_print.html", item=item,
-                           company=company, photo=photo,
+                           company=company,
+                           logo_data_uri=company_svc.logo_data_uri(company),
+                           photo=photo,
                            emergency_contacts=emergency_contacts,
                            assigned_vehicles=assigned_vehicles,
                            generated_at=datetime.now(), today=date.today())

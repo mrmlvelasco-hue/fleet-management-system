@@ -28,8 +28,18 @@ for _code, _desc in [
 
 
 def _populate_user_form(form: UserForm) -> None:
-    form.roles.choices = [(r.id, r.name)
-                          for r in RoleRepository().list()]
+    # Active roles, plus any role the user being edited already holds
+    # even if it has since been deactivated -- otherwise WTForms would
+    # drop that role from `choices`, and saving ANY unrelated field on
+    # this form (not touching Roles at all) would silently unassign it,
+    # since a SelectMultipleField only ever submits values present in
+    # its choices. Deactivating a role must only block NEW assignment.
+    roles = RoleRepository().list()
+    editing_user = getattr(form, "_editing_user", None)
+    if editing_user is not None:
+        have = {r.id for r in roles}
+        roles += [r for r in (editing_user.roles or []) if r.id not in have]
+    form.roles.choices = [(r.id, r.name) for r in roles]
     from app.modules.master_data.org.service import (
         BranchService, DepartmentService)
     form.branch_id.choices = [(0, "— None —")] + [
@@ -61,10 +71,9 @@ def _grouped_permissions():
 @require_permission("user.view")
 def users_list():
     users = UserRepository().list(include_inactive=True)
-    from flask import current_app
+    from app.modules.auth.service import max_failed_login_attempts
     return render_template("user_management/users_list.html", users=users,
-                           max_failed_attempts=current_app.config[
-                               "MAX_FAILED_LOGIN_ATTEMPTS"])
+                           max_failed_attempts=max_failed_login_attempts())
 
 
 @bp.route("/users/data")
@@ -215,9 +224,21 @@ def roles_edit(role_id):
 def roles_delete(role_id):
     try:
         RoleService().delete_role(role_id)
-        flash("Role deleted.", "info")
+        flash("Role deactivated. It can no longer be assigned to users; "
+              "anyone who already holds it keeps it.", "info")
     except SystemRoleError as exc:
         flash(str(exc), "danger")
+    return redirect(url_for("user_management.roles_list"))
+
+
+@bp.route("/roles/<int:role_id>/reactivate", methods=["POST"])
+@login_required
+@require_permission("role.create")
+def roles_reactivate(role_id):
+    if RoleService().reactivate_role(role_id) is None:
+        flash("Role not found.", "warning")
+    else:
+        flash("Role reactivated.", "success")
     return redirect(url_for("user_management.roles_list"))
 
 

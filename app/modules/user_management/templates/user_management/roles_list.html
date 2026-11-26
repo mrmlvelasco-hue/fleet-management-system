@@ -12,7 +12,7 @@
 <div class="card"><div class="card-body">
 <table class="table table-striped fms-datatable">
   <thead><tr>
-    <th>Name</th><th>Description</th><th>System</th><th>Permissions</th><th></th>
+    <th>Name</th><th>Description</th><th>System</th><th>Status</th><th>Permissions</th><th></th>
   </tr></thead>
   <tbody>
   {% for r in roles %}
@@ -21,6 +21,9 @@
       <td>{{ r.description or '—' }}</td>
       <td>{% if r.is_system_role %}<span class="badge text-bg-info">Yes</span>
           {% else %}<span class="badge text-bg-secondary">No</span>{% endif %}</td>
+      <td>{% if r.is_active %}<span class="badge text-bg-success">Active</span>
+          {% else %}<span class="badge text-bg-danger"
+                        title="Cannot be assigned to users. Anyone who already holds it keeps it.">Deactivated</span>{% endif %}</td>
       <td>{{ r.permissions|length }}</td>
       <td class="text-end">
         {% if current_user.has_permission('role.update') %}
@@ -28,12 +31,20 @@
            href="{{ url_for('user_management.roles_edit', role_id=r.id) }}">
           <i class="bi bi-pencil"></i></a>
         {% endif %}
-        {% if current_user.has_permission('role.delete') and not r.is_system_role %}
-        <form method="post" class="d-inline fms-confirm"
-              data-confirm="Delete role {{ r.name }}?"
-              action="{{ url_for('user_management.roles_delete', role_id=r.id) }}">
+        {% if r.is_active %}
+          {% if current_user.has_permission('role.delete') and not r.is_system_role %}
+          <form method="post" class="d-inline fms-confirm"
+                data-confirm="Deactivate role {{ r.name }}? It will no longer be assignable to users."
+                action="{{ url_for('user_management.roles_delete', role_id=r.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-outline-danger" title="Deactivate role"><i class="bi bi-trash"></i></button>
+          </form>
+          {% endif %}
+        {% elif current_user.has_permission('role.create') %}
+        <form method="post" class="d-inline"
+              action="{{ url_for('user_management.roles_reactivate', role_id=r.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+          <button class="btn btn-sm btn-outline-success" title="Reactivate role"><i class="bi bi-arrow-counterclockwise"></i></button>
         </form>
         {% endif %}
       </td>

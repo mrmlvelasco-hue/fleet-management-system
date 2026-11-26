@@ -25,8 +25,6 @@ from app.modules.api.pagination import default_page_size
 from app.modules.api.session_settings import (
     session_timeout_minutes, session_warning_minutes,
     session_remember_policy, refresh_token_lifetime, ALWAYS_TIMEOUT)
-from app.core.security.password import verify_password
-
 bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
 
 
@@ -93,13 +91,24 @@ def auth_token():
         return jsonify({"error": "bad_request",
                        "message": "username and password are required."}), 400
 
-    from app.modules.user_management.models import User
-    user = User.query.filter_by(username=username).first()
+    # Routed through AuthService rather than querying User and calling
+    # verify_password directly (as this endpoint used to): that was the
+    # actual lockout bug. Lockout is enforced in exactly one place
+    # (AuthService.authenticate), by failed_login_attempts on the User
+    # row; a login path that does its own credential check bypasses it
+    # silently; this endpoint -- the one the React SPA and the mobile
+    # app actually sign in through -- did exactly that, so an account
+    # could never lock out no matter how many attempts failed here, even
+    # though the server-rendered web login enforced it correctly.
+    from app.modules.auth.service import AuthService, AccountLockedError
+    try:
+        user = AuthService().authenticate(username, password)
+    except AccountLockedError as exc:
+        return jsonify({"error": "account_locked", "message": str(exc)}), 423
     # Same generic message whether the username is unknown or the
     # password is wrong, so the endpoint can't be used to discover which
     # usernames exist.
-    if user is None or not user.is_active or not verify_password(
-            user.password_hash, password):
+    if user is None:
         return jsonify({"error": "unauthorized",
                        "message": "Invalid username or password."}), 401
     # The mobile channel gate.

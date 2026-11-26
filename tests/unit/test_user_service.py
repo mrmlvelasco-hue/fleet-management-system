@@ -37,3 +37,49 @@ def test_system_role_cannot_be_deleted(db):
     db.session.commit()
     with pytest.raises(SystemRoleError):
         RoleService().delete_role(role.id)
+
+
+def test_reactivate_role(db):
+    """Enhancement doc item 2: Role Activation/Deactivation."""
+    role = Role(name="Dispatcher")
+    db.session.add(role)
+    db.session.commit()
+    svc = RoleService()
+    svc.delete_role(role.id)
+    assert db.session.get(Role, role.id).is_active is False
+
+    reactivated = svc.reactivate_role(role.id)
+    assert reactivated.is_active is True
+    assert db.session.get(Role, role.id).is_active is True
+
+
+def test_reactivate_unknown_role_returns_none(db):
+    assert RoleService().reactivate_role(999999) is None
+
+
+def test_deactivated_role_assignment_is_retained_on_unrelated_user_update(db):
+    """The core audit requirement: a user already holding a role that
+    gets deactivated afterwards must keep it when the user record is
+    later updated for an unrelated reason (e.g. changing their email) --
+    update_user() clears and re-applies the whole role list from
+    whatever role_ids it's given, so this only holds if that
+    re-application doesn't silently drop ids that are no longer
+    'active'."""
+    role = Role(name="Inspector")
+    db.session.add(role)
+    db.session.commit()
+    user_svc = UserService()
+    user = user_svc.create_user(
+        username="ramon", email="ramon@example.com", password="x" * 8,
+        role_ids=[role.id])
+    assert [r.name for r in user.roles] == ["Inspector"]
+
+    RoleService().delete_role(role.id)  # deactivated, not deleted
+
+    # An edit that doesn't touch roles at all, but the UI still submits
+    # the user's current role_ids as part of the save.
+    user_svc.update_user(user.id, email="ramon2@example.com",
+                         role_ids=[r.id for r in user.roles])
+    db.session.refresh(user)
+    assert [r.name for r in user.roles] == ["Inspector"]
+    assert user.email == "ramon2@example.com"

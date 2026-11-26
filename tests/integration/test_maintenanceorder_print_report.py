@@ -146,6 +146,75 @@ def test_print_shows_requester_signature(client, db, env):
     assert requester.full_name.encode() in resp.data
 
 
+def test_print_shows_electronic_approval_footer_message(client, db, env):
+    """Enhancement doc item 5: the old handwritten signature section
+    (blank 'Mechanic's Signature' line included) is replaced with an
+    electronic approval footer and its standard disclaimer."""
+    branch, vehicle, driver, vendor, order = env
+    _login(client, db, codes=["maintenanceorder.view", "maintenanceorder.print"])
+    resp = client.get(f"/transactions/maintenance-orders/{order.id}/print")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "This document was electronically approved." in html
+    assert "Physical signature is not required." in html
+    assert "Mechanic's Signature" not in html
+
+
+def test_print_shows_approved_level_with_role_name_and_check_mark(
+        client, db, env):
+    from app.modules.approval_config.service import (
+        ApprovalPathService, ApprovalMatrixService)
+    branch, vehicle, driver, vendor, order = env
+
+    from app.modules.document_config.models import DocumentType
+    dt = DocumentType.query.filter_by(code="MO").first()
+    dt.requires_approval = True
+    db.session.commit()
+
+    approver_role = Role(name="Fleet Supervisor")
+    for code in ["maintenanceorder.view", "maintenanceorder.update",
+                "maintenanceorder.print"]:
+        m, a = code.split(".")
+        p = Permission.query.filter_by(code=code).first() or Permission(
+            code=code, module=m, action=a)
+        if p.id is None:
+            db.session.add(p)
+        approver_role.permissions.append(p)
+    approver = User(username="mo_supervisor", email="mo_sup@x.com",
+                    password_hash=hash_password("pw123456"), first_name="Jun",
+                    last_name="Langcaon")
+    approver.roles.append(approver_role)
+    db.session.add_all([approver_role, approver])
+    db.session.commit()
+
+    path = ApprovalPathService().create(
+        name="MO Approval", description="", levels=[
+            {"level_number": 1, "approver_type": "ROLE",
+             "role_id": approver_role.id},
+        ])
+    ApprovalMatrixService().create(dt.id, path.id, min_amount=None, max_amount=None)
+
+    requester = _login(client, db, codes=["maintenanceorder.view",
+                                          "maintenanceorder.update",
+                                          "maintenanceorder.print"])
+    order.requested_by = requester.id
+    db.session.commit()
+    client.post(f"/transactions/maintenance-orders/{order.id}/submit")
+
+    client.get("/logout")
+    client.post("/login", data={"username": "mo_supervisor", "password": "pw123456"})
+    client.post(f"/transactions/maintenance-orders/{order.id}/approve")
+
+    client.get("/logout")
+    client.post("/login", data={"username": requester.username, "password": "pw123456"})
+    resp = client.get(f"/transactions/maintenance-orders/{order.id}/print")
+    html = resp.get_data(as_text=True)
+    assert "Fleet Supervisor" in html
+    assert "Jun Langcaon" in html
+    assert "Electronically Approved" in html
+    assert "Approved By" in html
+
+
 def test_print_shows_draft_watermark(client, db, env):
     branch, vehicle, driver, vendor, order = env
     order.status = "DRAFT"
