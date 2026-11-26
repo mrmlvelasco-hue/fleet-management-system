@@ -168,6 +168,28 @@ def _vm_entry():
         detail_fn=details)
 
 
+def _vr_entry():
+    from app.modules.transactions.vehicle_registration.models import (
+        VehicleRegistration)
+    from app.modules.transactions.vehicle_registration.service import (
+        VehicleRegistrationService)
+
+    def details(r):
+        return _pairs([
+            ("Vehicle", _vehicle_label(r)),
+            ("Registration Type", getattr(r, "registration_type", None)),
+            ("Registration Date", _d(getattr(r, "registration_date", None))),
+            ("Validity (Years)", getattr(r, "validity_years", None)),
+            ("OR Number", getattr(r, "or_number", None)),
+            ("CR Number", getattr(r, "cr_number", None)),
+        ])
+
+    return ApprovalEntry(
+        label="Vehicle Registration", permission="vehicleregistration.view",
+        model=VehicleRegistration, service=VehicleRegistrationService,
+        detail_fn=details, amount_attr="or_cr_cost")
+
+
 REGISTRY = {
     "maintenance_orders": _mo_entry,
     "purchase_requests": _pr_entry,
@@ -179,6 +201,17 @@ REGISTRY = {
     "trip_tickets": _tt_entry,
     "authority_to_drives": _atd_entry,
     "vehicle_movements": _vm_entry,
+    # Added after a UAT finding (2026-11-26): the mobile Approval
+    # Details screen only ever calls these generic routes, never
+    # /vehicle-registrations/<id>/approve directly, so this table's
+    # absence here meant every mobile decision on a Vehicle
+    # Registration 404'd with "Not found" -- at whichever level the
+    # caller happened to be deciding -- while the web app (which calls
+    # the module route) never saw a problem. _model_for_table already
+    # resolved this table generically for the read-only card/inbox
+    # endpoints, which is why the document still opened fine on the
+    # phone; only the action side needed this entry.
+    "vehicle_registrations": _vr_entry,
 }
 
 #: Only the engine's own decisions are dispatchable. Without this

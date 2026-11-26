@@ -51,6 +51,7 @@ def _txn_json(t):
         "vehicle_id": t.vehicle_id,
         "fuel_card_id": t.fuel_card_id,
         "plate_number": v.plate_number if v else None,
+        "conduction_number": v.conduction_number if v else None,
         "vehicle_label": (
             " ".join(x for x in [getattr(v, "brand", None),
                                  getattr(v, "model", None)] if x) or None
@@ -115,6 +116,8 @@ def list_fuel(api_user):
     vehicle_status = request.args.get("vehicle_status") or ""
     date_from = request.args.get("date_from") or ""
     date_to = request.args.get("date_to") or ""
+    plate = (request.args.get("plate") or "").strip()
+    conduction_number = (request.args.get("conduction_number") or "").strip()
 
     # The acting user's OWN org scope decides what they can see at all;
     # an explicit branch_id filter can only narrow further, never reach
@@ -122,10 +125,14 @@ def list_fuel(api_user):
     # narrowing filter -- the Company-dropdown twin of branch_id -- and
     # does NOT touch the user-access scope check above: Fuel's security
     # boundary stays exactly as it was, company_id only ever narrows
-    # what that boundary already allows.
+    # what that boundary already allows. plate/conduction_number
+    # (2026-11-26 UAT finding) are a third, independent narrowing pair
+    # -- the list's own plate-number and conduction-number text filters
+    # -- which the endpoint was silently dropping: React/useServerList
+    # forwarded them in the URL, but nothing here ever read them.
     scope_ids = fuel_scope_ids(api_user, branch_id)
 
-    if scope_ids is not None or vehicle_status or company_id:
+    if scope_ids is not None or vehicle_status or company_id or plate or conduction_number:
         q = q.join(Vehicle, Vehicle.id == FuelTransaction.vehicle_id)
         if scope_ids is not None:
             q = q.filter(Vehicle.branch_id.in_(scope_ids))
@@ -134,6 +141,10 @@ def list_fuel(api_user):
         if company_id:
             from app.core.company_resolution import company_filter
             q = q.filter(company_filter(Vehicle, company_id))
+        if plate:
+            q = q.filter(Vehicle.plate_number.ilike(f"%{plate}%"))
+        if conduction_number:
+            q = q.filter(Vehicle.conduction_number.ilike(f"%{conduction_number}%"))
     if date_from:
         try:
             q = q.filter(FuelTransaction.transaction_date
