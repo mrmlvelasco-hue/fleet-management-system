@@ -86,7 +86,12 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      DATABASE_URL: mysql+pymysql://fms_app:FMS2026!@host.docker.internal:3307/Fleet?charset=utf8mb4
+      # v316 security audit (SEC-01): the connection string -- user AND
+      # password -- used to be written here in plain text, in a
+      # repository that is public on GitHub. It now comes from .env
+      # only. Compose refuses to start if it is missing, rather than
+      # silently connecting somewhere else.
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env (see .env.docker.example)}
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
       FLASK_ENV: ${FLASK_ENV:-production}
       DB_HOST: host.docker.internal
@@ -118,8 +123,13 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      DATABASE_URL: mysql+pymysql://fms_app:FMS2026!@host.docker.internal:3307/Fleet?charset=utf8mb4
-      SECRET_KEY: ${SECRET_KEY}
+      # v316 security audit (SEC-01): the connection string -- user AND
+      # password -- used to be written here in plain text, in a
+      # repository that is public on GitHub. It now comes from .env
+      # only. Compose refuses to start if it is missing, rather than
+      # silently connecting somewhere else.
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env (see .env.docker.example)}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
       FLASK_ENV: ${FLASK_ENV:-production}
       DB_HOST: host.docker.internal
       SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-60}

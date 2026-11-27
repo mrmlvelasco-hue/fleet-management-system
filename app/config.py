@@ -253,6 +253,48 @@ class BaseConfig:
     REFRESH_COOKIE_SECURE = _refresh_cookie_secure()
 
 
+#: SECRET_KEY values that are public -- committed in this repository's
+#: own example files or code -- and therefore sign nothing. Anyone who
+#: has read the repository can mint a valid API token for any user id
+#: with one of these.
+INSECURE_SECRET_KEYS = frozenset({
+    "", "dev-secret-key", "change-me", "change-me-in-production",
+    "change-me-to-a-long-random-string", "secret", "changeme",
+})
+
+#: Below this length a SECRET_KEY is accepted but warned about.
+RECOMMENDED_SECRET_KEY_LENGTH = 32
+
+
+def check_secret_key(secret_key, *, production: bool):
+    """Refuse to run PRODUCTION with a publicly-known SECRET_KEY.
+
+    v316 security audit (SEC-05). SECRET_KEY signs every API access and
+    refresh token (HS256) as well as the Flask session cookie. Unset, it
+    silently fell back to "dev-secret-key", a string in this public
+    repository: an attacker could forge a token for user id 1 and own the
+    system without a password. Fail closed in production; elsewhere only
+    warn, so local development and tests are unaffected.
+
+    Returns a warning string (or None) for the caller to log.
+    """
+    key = secret_key or ""
+    if key in INSECURE_SECRET_KEYS:
+        if production:
+            raise RuntimeError(
+                "SECRET_KEY is unset or is a publicly known placeholder. "
+                "Set SECRET_KEY in .env to a long random value, e.g. the "
+                "output of: python -c \"import secrets; "
+                "print(secrets.token_urlsafe(48))\"")
+        return ("SECRET_KEY is a publicly known development value -- fine "
+                "for local work, never for a reachable deployment.")
+    if len(key) < RECOMMENDED_SECRET_KEY_LENGTH:
+        return (f"SECRET_KEY is only {len(key)} characters; at least "
+                f"{RECOMMENDED_SECRET_KEY_LENGTH} random characters are "
+                f"recommended.")
+    return None
+
+
 class DevelopmentConfig(BaseConfig):
     DEBUG = True
 

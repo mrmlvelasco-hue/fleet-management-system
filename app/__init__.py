@@ -20,12 +20,20 @@ def create_app(config_name: str | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_object(CONFIG_MAP[config_name])
 
+    # Fail fast on a forgeable token-signing key (v316 audit, SEC-05).
+    from app.config import check_secret_key
+    _key_warning = check_secret_key(
+        app.config.get("SECRET_KEY"),
+        production=(config_name == "production"))
+
     db.init_app(app)
     migrate.init_app(app, db)
     login_manager.init_app(app)
     csrf.init_app(app)
     init_celery(app)
     _configure_logging(app)
+    if _key_warning and not app.config.get("TESTING"):
+        app.logger.warning(_key_warning)
 
     from app.core.audit.audit_service import register_audit_listeners
     register_audit_listeners()
@@ -145,6 +153,10 @@ def create_app(config_name: str | None = None) -> Flask:
     # /api/ and driven by CORS_ORIGINS config -- see app/core/cors.py.
     from app.core.cors import init_cors
     init_cors(app)
+
+    # Security response headers on every response (v316 audit, SEC-09).
+    from app.core.security.headers import init_security_headers
+    init_security_headers(app)
 
     # An insecure refresh cookie must never be SILENT.
     #
