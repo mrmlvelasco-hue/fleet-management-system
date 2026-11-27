@@ -25,6 +25,122 @@ def _conflict(message):
     return jsonify({"error": "conflict", "message": message}), 409
 
 
+
+# ── Privilege-escalation guard (v316 security audit, SEC-04) ────────────────
+#
+# user.update / user.create / role.update are routinely delegated to people
+# who are NOT full administrators (an HR or fleet-admin clerk maintaining
+# accounts). Before v316 any of them could:
+#   * assign themselves -- or anyone -- the system administrator role,
+#   * add any permission at all to a role they belong to,
+#   * reset the password of a full administrator and sign in as them.
+# Each is a complete takeover from a narrow permission.
+#
+# The rule enforced here is the standard delegation rule: you may hand out
+# only what you yourself hold, and you may not manage an account that holds
+# more than you do. Holders of a system role (full access by definition)
+# are unaffected, so the existing administrator workflow does not change.
+
+def _active_codes(user) -> set:
+    return {perm.code
+            for role in (user.roles or []) if role.is_active
+            for perm in (role.permissions or []) if perm.is_active}
+
+
+def _holds_system_role(user) -> bool:
+    return any(r.is_active and r.is_system_role for r in (user.roles or []))
+
+
+def _forbidden(message):
+    return jsonify({"error": "forbidden", "message": message}), 403
+
+
+def _guard_role_grant(api_user, role_ids):
+    """403 response if `api_user` may not grant these roles, else None."""
+    if not role_ids or _holds_system_role(api_user):
+        return None
+    from app.modules.user_management.models import Role
+    try:
+        ids = [int(r) for r in role_ids]
+    except (TypeError, ValueError):
+        return None  # let the service produce its own validation error
+    mine = _active_codes(api_user)
+    for role in Role.query.filter(Role.id.in_(ids)).all():
+        if role.is_system_role:
+            return _forbidden(
+                f"Only a system administrator can assign the "
+                f"'{role.name}' role.")
+        extra = {p.code for p in (role.permissions or [])
+                 if p.is_active} - mine
+        if extra:
+            return _forbidden(
+                f"You cannot assign the '{role.name}' role: it grants "
+                f"permissions you do not hold yourself "
+                f"({', '.join(sorted(extra)[:5])}"
+                f"{'...' if len(extra) > 5 else ''}).")
+    return None
+
+
+def _guard_permission_grant(api_user, permission_ids):
+    """403 response if `api_user` may not put these permissions on a role."""
+    if not permission_ids or _holds_system_role(api_user):
+        return None
+    from app.modules.user_management.models import Permission
+    try:
+        ids = [int(p) for p in permission_ids]
+    except (TypeError, ValueError):
+        return None
+    codes = {p.code for p in Permission.query.filter(
+        Permission.id.in_(ids)).all()}
+    extra = codes - _active_codes(api_user)
+    if extra:
+        return _forbidden(
+            "You cannot grant permissions you do not hold yourself "
+            f"({', '.join(sorted(extra)[:5])}"
+            f"{'...' if len(extra) > 5 else ''}).")
+    return None
+
+
+def _guard_target_user(api_user, target):
+    """403 response if `target` holds more than `api_user` does."""
+    if target is None or _holds_system_role(api_user):
+        return None
+    if target.id == api_user.id:
+        return None
+    if _holds_system_role(target) or not _active_codes(target) <= \
+            _active_codes(api_user):
+        return _forbidden(
+            "You cannot change an account that holds permissions you do "
+            "not hold yourself. Ask a system administrator.")
+    return None
+
+
+def _guard_role_target(api_user, role):
+    """403 response if `api_user` may not edit this role."""
+    if role is None or _holds_system_role(api_user):
+        return None
+    if role.is_system_role:
+        return _forbidden("Only a system administrator can change a "
+                          "system role.")
+    return None
+
+
+def _password_policy_error(password, user=None):
+    """The configured password policy's message, or None.
+
+    v316 (SEC-12): passwords set through User Maintenance bypassed the
+    System Parameter policy entirely (PASSWORD_MIN_LENGTH etc.), so an
+    administrator could give an account the password "1". Validated here,
+    at the API, rather than inside UserService, so seeding and scripted
+    fixtures keep working unchanged."""
+    from app.core.security.password_policy import (
+        PasswordPolicyError, PasswordPolicyService)
+    try:
+        PasswordPolicyService().validate_new_password(password, user=user)
+    except PasswordPolicyError as exc:
+        return str(exc)
+    return None
+
 def _log_relationship_change(*, table_name, record_id, old_values, new_values, api_user):
     """Audit many-to-many RBAC changes that ORM model listeners cannot see."""
     if old_values == new_values:
@@ -175,6 +291,12 @@ def create_user(api_user):
         return _validation("email is required.", "email")
     if not password:
         return _validation("password is required.", "password")
+    refused = _guard_role_grant(api_user, p.get("role_ids") or [])
+    if refused:
+        return refused
+    policy_error = _password_policy_error(password)
+    if policy_error:
+        return _validation(policy_error, "password")
     try:
         u = UserService().create_user(
             username=username,
@@ -236,6 +358,16 @@ def update_user(api_user, uid):
             p["restrict_to_assigned_vehicles"])
     from app.modules.user_management.models import User
     existing_user = User.query.filter_by(id=uid).first()
+    refused = (_guard_target_user(api_user, existing_user)
+               or (_guard_role_grant(api_user, kwargs["role_ids"])
+                   if "role_ids" in kwargs else None))
+    if refused:
+        return refused
+    if kwargs.get("password"):
+        policy_error = _password_policy_error(kwargs["password"],
+                                              existing_user)
+        if policy_error:
+            return _validation(policy_error, "password")
     old_role_ids = sorted(r.id for r in (existing_user.roles or [])) if existing_user else []
     try:
         u = UserService().update_user(uid, **kwargs)
@@ -257,7 +389,11 @@ def update_user(api_user, uid):
 @bp.route("/admin/users/<int:uid>/deactivate", methods=["POST"])
 @api_auth_required("user.delete")
 def deactivate_user(api_user, uid):
+    from app.modules.user_management.models import User
     from app.modules.user_management.service import UserService
+    refused = _guard_target_user(api_user, db.session.get(User, uid))
+    if refused:
+        return refused
     UserService().deactivate_user(uid)
     return jsonify({"ok": True})
 
@@ -342,6 +478,9 @@ def create_role(api_user):
     name = (p.get("name") or "").strip()
     if not name:
         return _validation("name is required.", "name")
+    refused = _guard_permission_grant(api_user, p.get("permission_ids") or [])
+    if refused:
+        return refused
     try:
         r = RoleService().create_role(
             name=name,
@@ -367,6 +506,12 @@ def update_role(api_user, rid):
         kwargs["permission_ids"] = p["permission_ids"] or []
     from app.modules.user_management.models import Role
     existing_role = Role.query.filter_by(id=rid).first()
+    refused = (_guard_role_target(api_user, existing_role)
+               or (_guard_permission_grant(api_user,
+                                           kwargs["permission_ids"])
+                   if "permission_ids" in kwargs else None))
+    if refused:
+        return refused
     old_permission_ids = sorted(p.id for p in (existing_role.permissions or [])) if existing_role else []
     try:
         r = RoleService().update_role(rid, **kwargs)
@@ -922,6 +1067,13 @@ def user_org_scope_remove(api_user, uid, sid):
     from app.modules.user_management.org_scope_service import (
         UserOrgScopeService)
 
+    from app.modules.user_management.models import UserOrgScope
+    scope = db.session.get(UserOrgScope, sid)
+    # The scope must belong to the user in the URL (v316, SEC-04): the
+    # route used to delete scope `sid` whoever it belonged to.
+    if scope is None or scope.user_id != uid:
+        return jsonify({"error": "not_found",
+                        "message": "Scope not found for this user."}), 404
     svc = UserOrgScopeService()
     svc.remove(sid)
     remaining = svc.list_for_user(uid)
