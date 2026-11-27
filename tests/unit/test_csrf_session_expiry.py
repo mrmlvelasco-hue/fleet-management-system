@@ -68,7 +68,11 @@ def test_csrf_token_lifetime_is_bound_to_the_session(csrf_app):
     assert csrf_app.config.get("WTF_CSRF_TIME_LIMIT") is None
 
 
-def test_csrf_protection_is_still_enabled_in_production_config():
+def test_csrf_protection_is_still_enabled_in_production_config(monkeypatch):
     """Guard against 'fixing' this by simply switching CSRF off."""
+    # Since v316 production refuses to start with a placeholder
+    # SECRET_KEY (SEC-05), so give this production app a real-looking one.
+    from app.config import ProductionConfig
+    monkeypatch.setattr(ProductionConfig, "SECRET_KEY", "k" * 48)
     app = create_app("production")
     assert app.config["WTF_CSRF_ENABLED"] is True
