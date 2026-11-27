@@ -531,14 +531,29 @@ def purchase_requests_summary(api_user):
     from app.modules.transactions.purchase_request.service import (
         PurchaseRequestService)
 
-    rows, _pagination = PurchaseRequestService().list_filtered(
-        user=api_user, page=1, per_page=100000)
+    # v316 performance audit (PERF-2): counted in SQL over the SAME
+    # visibility rule list_filtered() uses, instead of hydrating up to
+    # 100,000 requests to count them in Python. Same numbers, one query.
+    from sqlalchemy import func
+    from app.extensions import db
+    from app.modules.transactions.purchase_request.models import (
+        PurchaseRequest)
+    visible = PurchaseRequestService().visible_ids_subquery(api_user)
+    by_status = dict(
+        db.session.query(PurchaseRequest.status,
+                         func.count(PurchaseRequest.id))
+        .filter(PurchaseRequest.id.in_(db.session.query(visible.c.id)))
+        .group_by(PurchaseRequest.status).all())
+    total_value = (db.session.query(
+        func.coalesce(func.sum(PurchaseRequest.amount), 0))
+        .filter(PurchaseRequest.id.in_(db.session.query(visible.c.id)))
+        .scalar()) or 0
 
     def count(status):
-        return sum(1 for r in rows if r.status == status)
+        return int(by_status.get(status, 0))
 
     return jsonify({
-        "total": len(rows),
+        "total": int(sum(by_status.values())),
         "draft": count("DRAFT"),
         "pending": count("PENDING"),
         "approved": count("APPROVED"),
@@ -547,5 +562,5 @@ def purchase_requests_summary(api_user):
         "rejected": count("REJECTED"),
         "returned": count("RETURNED"),
         "cancelled": count("CANCELLED"),
-        "total_value": f"{sum((r.amount or 0) for r in rows):.2f}",
+        "total_value": f"{total_value:.2f}",
     })

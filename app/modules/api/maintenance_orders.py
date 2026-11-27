@@ -1603,19 +1603,38 @@ def maintenance_orders_summary(api_user):
     from app.modules.transactions.maintenance_order.service import (
         MaintenanceOrderService)
 
-    rows, _total = MaintenanceOrderService().list_filtered(
-        user=api_user, page=1, per_page=100000)
+    # v316 performance audit (PERF-2): GROUP BY in SQL over the SAME
+    # visibility rule list_filtered() uses. The previous version hydrated
+    # up to 100,000 orders and then lazy-loaded each one's
+    # approval_instance (one extra query per order) just to count them.
+    from sqlalchemy import func
+    from app.extensions import db
+    from app.core.approval.models import ApprovalInstance
+    from app.modules.transactions.maintenance_order.models import (
+        MaintenanceOrder)
+    visible = MaintenanceOrderService().visible_ids_subquery(api_user)
+    visible_ids = db.session.query(visible.c.id)
+    by_status = dict(
+        db.session.query(MaintenanceOrder.status,
+                         func.count(MaintenanceOrder.id))
+        .filter(MaintenanceOrder.id.in_(visible_ids))
+        .group_by(MaintenanceOrder.status).all())
+    by_approval = dict(
+        db.session.query(ApprovalInstance.status,
+                         func.count(MaintenanceOrder.id))
+        .join(ApprovalInstance,
+              ApprovalInstance.id == MaintenanceOrder.approval_instance_id)
+        .filter(MaintenanceOrder.id.in_(visible_ids))
+        .group_by(ApprovalInstance.status).all())
 
     def physical(status):
-        return sum(1 for o in rows if o.status == status)
+        return int(by_status.get(status, 0))
 
     def approval(status):
-        return sum(1 for o in rows
-                   if o.approval_instance
-                   and o.approval_instance.status == status)
+        return int(by_approval.get(status, 0))
 
     return jsonify({
-        "total": len(rows),
+        "total": int(sum(by_status.values())),
         "draft": physical("DRAFT"),
         "in_progress": physical("IN_PROGRESS"),
         "completed": physical("COMPLETED"),
