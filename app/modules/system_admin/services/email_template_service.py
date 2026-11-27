@@ -1,5 +1,5 @@
 """Email Template service — Jinja2-rendered notification templates."""
-from jinja2 import Template
+from app.core.security.template_sandbox import render_admin_template
 
 from app.extensions import db
 from app.modules.system_admin.models import EmailTemplate
@@ -38,7 +38,7 @@ class EmailTemplateService:
     def render(template: EmailTemplate, context: dict) -> dict:
         """Return rendered {subject, body_html, body_text} dict."""
         return {
-            "subject": Template(template.subject).render(**context),
-            "body_html": Template(template.body_html).render(**context),
-            "body_text": Template(template.body_text).render(**context),
+            "subject": render_admin_template(template.subject, **context),
+            "body_html": render_admin_template(template.body_html, **context),
+            "body_text": render_admin_template(template.body_text, **context),
         }

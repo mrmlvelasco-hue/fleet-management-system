@@ -68,6 +68,38 @@ def _login_picture_url(company):
     return f"/api/v1/branding/login-picture?v={att_id}" if att_id else None
 
 
+
+#: Raster image types that may be served INLINE (v316 audit, SEC-11).
+#: The stored mime_type is whatever the uploader's browser claimed, so
+#: "image/svg+xml" (which can carry script) or "text/html" under a .png
+#: name would otherwise be rendered as an active document on the API
+#: origin -- the same origin as the React app behind nginx.
+_INLINE_IMAGE_TYPES = frozenset({
+    "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp",
+    "image/bmp"})
+
+
+def _inline_image_mimetype(att):
+    """The stored type if it is a passive raster image, else None."""
+    mime = (getattr(att, "mime_type", None) or "").split(";")[0].strip().lower()
+    return mime if mime in _INLINE_IMAGE_TYPES else None
+
+
+def _send_inline_image(data, att, fallback_name):
+    """send_file for a picture that is shown inline; anything that is
+    not a known raster image is sent as a download instead."""
+    from io import BytesIO
+    from flask import send_file
+    mime = _inline_image_mimetype(att)
+    name = getattr(att, "original_filename", None) or fallback_name
+    if mime is None:
+        resp = send_file(BytesIO(data), mimetype="application/octet-stream",
+                         as_attachment=True, download_name=name)
+    else:
+        resp = send_file(BytesIO(data), mimetype=mime, download_name=name)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
 @bp.route("/admin/company", methods=["GET"])
 @api_auth_required("company.view")
 def get_company(api_user):
@@ -261,8 +293,6 @@ def lookup_picture(api_user, lid):
     (vehicle.view) must be able to see the diagram without also
     holding the lookup.view System Administration permission.
     """
-    from io import BytesIO
-    from flask import send_file
     from app.core.models.attachment import Attachment
     from app.core.attachments.attachment_service import AttachmentService
     from app.modules.system_admin.models import Lookup
@@ -278,9 +308,7 @@ def lookup_picture(api_user, lid):
                         "message": "No picture configured."}), 404
 
     data = AttachmentService().get_bytes(att) or b""
-    return send_file(BytesIO(data),
-                     mimetype=att.mime_type or "image/png",
-                     download_name=att.original_filename or "picture.png")
+    return _send_inline_image(data, att, "picture.png")
 
 
 # ── System Parameters ───────────────────────────────────────────────────────
@@ -398,8 +426,6 @@ def company_logo(api_user):
     able to render its header; requiring company.view would put a System
     Administration permission in the path of an ordinary trip ticket.
     """
-    from io import BytesIO
-    from flask import send_file
     from app.core.models.attachment import Attachment
     from app.core.attachments.attachment_service import AttachmentService
     from app.modules.system_admin.services.company_service import (
@@ -418,9 +444,7 @@ def company_logo(api_user):
     # Bytes through the service, never att.file_data -- that is the
     # storage boundary, and a standing test enforces it.
     data = AttachmentService().get_bytes(att) or b""
-    return send_file(BytesIO(data),
-                     mimetype=att.mime_type or "image/png",
-                     download_name=att.original_filename or "logo.png")
+    return _send_inline_image(data, att, "logo.png")
 
 
 
@@ -518,11 +542,11 @@ def public_login_picture():
     from flask import send_file
     from app.core.attachments.attachment_service import AttachmentService
     _, att = _active_login_picture()
-    if att is None or not (att.mime_type or "").startswith("image/"):
+    if att is None or _inline_image_mimetype(att) is None:
         return jsonify({"error": "not_found",
                         "message": "No login picture configured."}), 404
     data = AttachmentService().get_bytes(att) or b""
-    resp = send_file(BytesIO(data), mimetype=att.mime_type,
+    resp = send_file(BytesIO(data), mimetype=_inline_image_mimetype(att),
                      download_name=att.original_filename or "login-picture")
     resp.headers["X-Content-Type-Options"] = "nosniff"
     # The ?v= in the URL changes with every upload, so caching is safe.

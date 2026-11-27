@@ -16,6 +16,8 @@ the other:
   * A KNOWN token with no value renders as an em dash, never the word
     "None", which would read as a deliberate statement on a legal form.
 """
+import html
+
 from app.extensions import db
 from app.modules.system_admin.models import PrintTemplate
 
@@ -254,7 +256,17 @@ class PrintTemplateService:
         values = context if context is not None else self.context_for(order)
         out = body_html
         for token, value in values.items():
-            out = out.replace(token, str(value))
+            # HTML-escaped (v316 audit, SEC-02). The template body is
+            # administrator-authored HTML, but every VALUE comes from
+            # ordinary master data -- a driver's name, a vehicle's model,
+            # a branch -- that anyone with vehicle/driver edit rights can
+            # type. The React print page renders the result with
+            # dangerouslySetInnerHTML, so an unescaped
+            # `<img src=x onerror=...>` in an assignee name ran script in
+            # the session of every approver who printed the VAM. Escaping
+            # changes nothing visible for normal text; it only stops
+            # "<", "&" and quotes from becoming markup.
+            out = out.replace(token, html.escape(str(value), quote=True))
         return out
 
     def render_template(self, code, order=None):

@@ -386,7 +386,7 @@ def email_template_send_test(tmpl_id):
     Email Configuration's Send Test Email, but reads from the submitted
     form so a change doesn't have to be saved first just to see how it
     looks rendered by a real mail client."""
-    from jinja2 import Template
+    from app.core.security.template_sandbox import render_admin_template
     from app.modules.system_admin.services.email_config_service import (
         EmailSenderService, EmailNotConfiguredError)
 
@@ -426,9 +426,9 @@ def email_template_send_test(tmpl_id):
     }
 
     try:
-        subject = f"[TEST] {Template(subject_src).render(**sample_context)}"
-        body_html = Template(body_html_src).render(**sample_context)
-        body_text = Template(body_text_src).render(**sample_context)
+        subject = f"[TEST] {render_admin_template(subject_src, **sample_context)}"
+        body_html = render_admin_template(body_html_src, **sample_context)
+        body_text = render_admin_template(body_text_src, **sample_context)
         EmailSenderService().send(to_email=test_recipient, subject=subject,
                                   body_html=body_html, body_text=body_text)
         flash(f"Test email sent to {test_recipient} using sample data — "

@@ -19,7 +19,7 @@ fallback. Now both paths behave identically.
 """
 import logging
 
-from jinja2 import Template
+from app.core.security.template_sandbox import render_admin_template
 
 from app.core.celery_app import celery
 from app.extensions import db
@@ -175,9 +175,9 @@ def _send_notification_email_impl(user_id: int, event_code: str,
     body_html_src = template.body_html if template and template.body_html else _FALLBACK_BODY_HTML
     body_text_src = template.body_text if template and template.body_text else _FALLBACK_BODY_TEXT
 
-    subject = Template(subject_src).render(**context)
-    body_html = Template(body_html_src).render(**context)
-    body_text = Template(body_text_src).render(**context)
+    subject = render_admin_template(subject_src, **context)
+    body_html = render_admin_template(body_html_src, **context)
+    body_text = render_admin_template(body_text_src, **context)
 
     attach_files = _resolve_comment_attachments(comment_id)
 
