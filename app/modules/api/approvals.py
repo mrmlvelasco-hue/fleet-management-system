@@ -299,6 +299,18 @@ def _summary(entry, row, reference_table):
     }
 
 
+def _summary_visible(reference_table, reference_id, api_user) -> bool:
+    from app.modules.api.object_scope import (
+        _TABLE_TO_RESOURCE, table_record_visible)
+    if reference_table in _TABLE_TO_RESOURCE or \
+            reference_table == "vehicle_checklists":
+        return table_record_visible(reference_table, reference_id, api_user)
+    # A document type this guard does not know yet keeps its previous
+    # behaviour (module permission only) rather than disappearing from
+    # every approver's phone; its module permission still applies.
+    return True
+
+
 @bp.route("/approvals/<reference_table>/<int:reference_id>/summary",
           methods=["GET"])
 @api_auth_required()
@@ -311,6 +323,12 @@ def approval_summary(api_user, reference_table, reference_id):
         return _not_found()
     if not api_user.has_permission(entry.permission):
         return jsonify({"message": "Forbidden."}), 403
+    # v316 (SEC-07): the module permission alone let a user scoped to one
+    # company read any other company's document summary (amount, lines)
+    # by id. Same rule as the document's detail page: visible in the
+    # caller's org scope, or a document they are approving.
+    if not _summary_visible(reference_table, reference_id, api_user):
+        return _not_found()
     return jsonify(_summary(entry, row, reference_table))
 
 

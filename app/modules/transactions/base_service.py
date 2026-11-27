@@ -847,6 +847,37 @@ class BaseTransactionService:
             return None
         return and_(*parts)
 
+    def visible_by_id(self, record_id, user):
+        """The record if `user` may see it under list_filtered()'s rules,
+        else None -- as ONE indexed query.
+
+        v316 performance/security audit: the attachment and comment
+        endpoints answered "may this user see document N?" by calling
+        list_filtered(per_page=100000) and checking whether N was among
+        the up-to-100,000 hydrated rows. Correct, but it materialised
+        every visible document (plus its eager-loaded relationships) on
+        every photo download and every comment-thread load.
+
+        This applies the very same _visible_query() that list_filtered()
+        is built on -- no second definition of visibility -- and simply
+        adds `id = N`, so the answer is identical by construction.
+        """
+        try:
+            record_id = int(record_id)
+        except (TypeError, ValueError):
+            return None
+        return (self._visible_query(include_inactive=True, user=user)
+                .filter(self.model.id == record_id)
+                .first())
+
+    def visible_ids_subquery(self, user):
+        """SELECT id of every record `user` may see, for SQL aggregation
+        (summary tiles) without hydrating the rows. Same rules as
+        list_filtered(); eager loads are switched off because only the
+        id column is selected."""
+        query = db.session.query(self.model.id)
+        return self._apply_visibility_filter(query, user).subquery()
+
     def get_visible(self, record_id: int, user):
         """Like get(), but returns None if `user` doesn't have visibility
         into this record per organizational scope — used by detail/edit

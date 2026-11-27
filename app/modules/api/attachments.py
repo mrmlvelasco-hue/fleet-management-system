@@ -48,49 +48,34 @@ def _visible_battery(battery_id, api_user):
     return BatteryService().get_visible(battery_id, api_user)
 
 
+def _visible_transaction(service_cls, record_id, api_user):
+    """A transaction document if `api_user` may see it, else None.
+
+    Reuses list_filtered()'s org-scope rule via
+    BaseTransactionService.visible_by_id() -- the same _visible_query()
+    list_filtered() is built on, narrowed to one id. Before v316 every
+    helper below called list_filtered(per_page=100000) and searched the
+    hydrated rows, which loaded every visible document on each
+    attachment request (see the v316 performance audit, PERF-1).
+    """
+    return service_cls().visible_by_id(record_id, api_user)
+
+
 def _visible_maintenance_order(order_id, api_user):
-    """Reuses list_filtered's org-scope rule rather than a second,
-    potentially drifting definition of who may see which order. Less
-    efficient than a targeted query, but this endpoint is checked once
-    per attachment request, not once per row of a list."""
-    from app.modules.transactions.maintenance_order.models import (
-        MaintenanceOrder)
     from app.modules.transactions.maintenance_order.service import (
         MaintenanceOrderService)
-    order = MaintenanceOrder.query.filter_by(id=order_id).first()
-    if order is None:
-        return None
-    visible_ids = {o.id for o in MaintenanceOrderService().list_filtered(
-        user=api_user, page=1, per_page=100000)[0]}
-    return order if order.id in visible_ids else None
+    return _visible_transaction(MaintenanceOrderService, order_id, api_user)
 
 
 def _visible_trip_ticket(trip_id, api_user):
-    """Reuses list_filtered's org-scope rule, same as the other
-    transaction helpers here."""
-    from app.modules.transactions.trip_ticket.models import TripTicket
     from app.modules.transactions.trip_ticket.service import TripTicketService
-    trip = TripTicket.query.filter_by(id=trip_id).first()
-    if trip is None:
-        return None
-    visible_ids = {t.id for t in TripTicketService().list_filtered(
-        user=api_user, page=1, per_page=100000)[0]}
-    return trip if trip.id in visible_ids else None
+    return _visible_transaction(TripTicketService, trip_id, api_user)
 
 
 def _visible_movement(move_id, api_user):
-    """Reuses list_filtered's org-scope rule, same as every other
-    transaction helper in this file."""
-    from app.modules.transactions.vehicle_movement.models import (
-        VehicleMovement)
     from app.modules.transactions.vehicle_movement.service import (
         VehicleMovementService)
-    mv = VehicleMovement.query.filter_by(id=move_id).first()
-    if mv is None:
-        return None
-    visible_ids = {m.id for m in VehicleMovementService().list_filtered(
-        user=api_user, page=1, per_page=100000)[0]}
-    return mv if mv.id in visible_ids else None
+    return _visible_transaction(VehicleMovementService, move_id, api_user)
 
 
 def _visible_checklist(checklist_id, api_user):
@@ -104,58 +89,23 @@ def _visible_checklist(checklist_id, api_user):
 
 
 def _visible_atd(atd_id, api_user):
-    """Return the ATD when it is visible to the current API user.
-
-    ATD is a transaction document, so attachment visibility must follow
-    the same organization/branch visibility as the ATD itself. This is
-    especially important for approvers: they need to read supporting
-    documents on ATDs assigned to their approval workflow.
-    """
-    from app.modules.transactions.atd.models import AuthorityToDrive
+    """ATD attachment visibility follows the ATD's own organisation/branch
+    visibility -- approvers need to read supporting documents on ATDs
+    assigned to their approval workflow."""
     from app.modules.transactions.atd.service import ATDService
-
-    atd = AuthorityToDrive.query.filter_by(id=atd_id).first()
-    if atd is None:
-        return None
-
-    service = ATDService()
-    list_filtered = getattr(service, "list_filtered", None)
-    if callable(list_filtered):
-        rows = list_filtered(user=api_user, page=1, per_page=100000)[0]
-        return atd if any(row.id == atd_id for row in rows) else None
-
-    # Defensive fallback for older ATD service variants.
-    if getattr(atd, "requested_by", None) == getattr(api_user, "id", None):
-        return atd
-    return None
+    return _visible_transaction(ATDService, atd_id, api_user)
 
 
 def _visible_registration(reg_id, api_user):
-    """Reuses list_filtered's org-scope rule, same as the other
-    transaction helpers here."""
-    from app.modules.transactions.vehicle_registration.models import (
-        VehicleRegistration)
     from app.modules.transactions.vehicle_registration.service import (
         VehicleRegistrationService)
-    reg = VehicleRegistration.query.filter_by(id=reg_id).first()
-    if reg is None:
-        return None
-    visible_ids = {r.id for r in VehicleRegistrationService().list_filtered(
-        user=api_user, page=1, per_page=100000)[0]}
-    return reg if reg.id in visible_ids else None
+    return _visible_transaction(VehicleRegistrationService, reg_id, api_user)
 
 
 def _visible_purchase_request(pr_id, api_user):
-    from app.modules.transactions.purchase_request.models import (
-        PurchaseRequest)
     from app.modules.transactions.purchase_request.service import (
         PurchaseRequestService)
-    pr = PurchaseRequest.query.filter_by(id=pr_id).first()
-    if pr is None:
-        return None
-    visible_ids = {p.id for p in PurchaseRequestService().list_filtered(
-        user=api_user, page=1, per_page=100000)[0]}
-    return pr if pr.id in visible_ids else None
+    return _visible_transaction(PurchaseRequestService, pr_id, api_user)
 
 
 def _parent_visible(reference_table, reference_id, api_user):

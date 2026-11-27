@@ -50,6 +50,37 @@ def issue_token(user: User, ttl_hours: int = TOKEN_TTL_HOURS) -> dict:
     }
 
 
+def _issued_before_password_change(payload, user) -> bool:
+    """True when the token predates the user's last password change.
+
+    v316 audit (SEC-08). Tokens are stateless, so before this a password
+    reset changed nothing for a session that was already open: a stolen
+    access token kept working for 12 hours and a stolen refresh token
+    for 14 days, even after the administrator reset the password
+    precisely BECAUSE of the theft. User.password_changed_at already
+    exists (PasswordPolicyService stamps it on every change), so a token
+    whose `iat` is older than that stamp is refused -- no new column, no
+    migration, no denylist.
+
+    Compared at whole-second resolution with one second of tolerance:
+    `iat` is an integer, and MySQL's DATETIME(0) column ROUNDS the stored
+    stamp to the nearest second (so 12:00:00.6 is stored as 12:00:01). A
+    token minted in the same second as the change -- the normal "set
+    password, then sign in" sequence -- must still count as issued after
+    it. Anything issued two or more seconds earlier is refused.
+    """
+    changed_at = getattr(user, "password_changed_at", None)
+    iat = payload.get("iat")
+    if changed_at is None or iat is None:
+        return False
+    if changed_at.tzinfo is None:
+        changed_at = changed_at.replace(tzinfo=timezone.utc)
+    try:
+        return int(iat) + 1 < int(changed_at.timestamp())
+    except (TypeError, ValueError):
+        return False
+
+
 def _user_from_request():
     """Resolve the caller from the Authorization header, or return
     (None, error_message)."""
@@ -74,6 +105,9 @@ def _user_from_request():
         # token itself is still cryptographically valid, so the account
         # state must be re-checked on every request, not just at login.
         return None, "User account is no longer active."
+    if _issued_before_password_change(payload, user):
+        return None, "Token was issued before the password was changed. "\
+                     "Sign in again."
     return user, None
 
 
@@ -106,6 +140,14 @@ def api_auth_required(permission: str = None):
             # UserOrgScopeService already uses for request-scoped state.
             from flask import g
             g.fms_api_user = user
+            # Object-level authorization (v316, SEC-03): a document
+            # addressed by id must be inside the caller's org scope (or
+            # be one they are approving), not merely of a type their
+            # permission covers. See app/modules/api/object_scope.py.
+            from app.modules.api.object_scope import enforce_object_scope
+            refused = enforce_object_scope(user)
+            if refused is not None:
+                return refused
             return fn(*args, api_user=user, **kwargs)
         return wrapper
     return decorator
@@ -190,6 +232,8 @@ def user_from_refresh_token(token: str):
     # minting credentials for a disabled user would outlive the decision
     # to revoke them.
     if user is None or not user.is_active:
+        return None
+    if _issued_before_password_change(payload, user):
         return None
     return user
 

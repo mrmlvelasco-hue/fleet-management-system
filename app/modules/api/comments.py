@@ -64,17 +64,28 @@ def _comment_json(c):
     }
 
 
-def _gate(table, api_user):
+def _gate(table, api_user, reference_id=None):
+    """Module permission AND record visibility.
+
+    v316 (SEC-06): only the module permission used to be checked, so a
+    user scoped to one company could read -- and post into -- the comment
+    thread of any other company's document by id. The record must now be
+    visible to the caller under the same rule as its detail page."""
     perm = _TABLE_PERM.get(table)
     if not perm:
         return False
-    return bool(api_user.has_permission(perm))
+    if not api_user.has_permission(perm):
+        return False
+    if reference_id is None:
+        return True
+    from app.modules.api.object_scope import table_record_visible
+    return table_record_visible(table, reference_id, api_user)
 
 
 @bp.route("/comments/<reference_table>/<int:reference_id>", methods=["GET"])
 @api_auth_required()
 def list_comments(api_user, reference_table, reference_id):
-    if not _gate(reference_table, api_user):
+    if not _gate(reference_table, api_user, reference_id):
         return jsonify({"error": "forbidden", "message": "Not allowed."}), 403
     rows = CommentService().list_for(reference_table, reference_id)
     return jsonify({"items": [_comment_json(c) for c in rows]})
@@ -83,7 +94,7 @@ def list_comments(api_user, reference_table, reference_id):
 @bp.route("/comments/<reference_table>/<int:reference_id>", methods=["POST"])
 @api_auth_required()
 def post_comment_api(api_user, reference_table, reference_id):
-    if not _gate(reference_table, api_user):
+    if not _gate(reference_table, api_user, reference_id):
         return jsonify({"error": "forbidden", "message": "Not allowed."}), 403
     payload = request.get_json(silent=True) if request.is_json else None
     if payload:
