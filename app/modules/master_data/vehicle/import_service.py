@@ -225,7 +225,7 @@ def import_vehicles(file_stream, dry_run: bool = True,
               for v in VehicleType.query.all() if v.code}
 
     stats = {"total_rows": 0, "created": 0, "skipped": 0, "errors": [],
-             "blockers": import_blockers()}
+             "created_items": [], "blockers": import_blockers()}
     svc = VehicleService()
 
     # Found 2026-11-14: a 391-row import's preview (dry_run) reported far
@@ -418,6 +418,8 @@ def import_vehicles(file_stream, dry_run: bool = True,
 
         if dry_run:
             stats["created"] += 1
+            stats["created_items"].append(
+                {"row": row_number, "identifier": plate or conduction})
             continue
 
         try:
@@ -427,6 +429,8 @@ def import_vehicles(file_stream, dry_run: bool = True,
                        conduction_number=conduction, plate_number=plate,
                        **optional)
             stats["created"] += 1
+            stats["created_items"].append(
+                {"row": row_number, "identifier": plate or conduction})
         except DuplicateVehicleError as exc:
             stats["skipped"] += 1
             stats["errors"].append({"row": row_number,

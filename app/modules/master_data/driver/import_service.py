@@ -343,7 +343,7 @@ def import_drivers(file_stream, dry_run: bool = True,
     seen_license_numbers = set()
 
     stats = {"total_rows": 0, "created": 0, "skipped": 0, "errors": [],
-             "blockers": import_blockers()}
+             "created_items": [], "blockers": import_blockers()}
     svc = DriverService()
 
     for row_number, row in enumerate(ws.iter_rows(min_row=2, values_only=True),
@@ -476,6 +476,8 @@ def import_drivers(file_stream, dry_run: bool = True,
 
         if dry_run:
             stats["created"] += 1
+            stats["created_items"].append(
+                {"row": row_number, "identifier": identifier})
             continue
 
         try:
@@ -501,6 +503,8 @@ def import_drivers(file_stream, dry_run: bool = True,
             if license_number:
                 existing_license_numbers.add(license_number.upper())
             stats["created"] += 1
+            stats["created_items"].append(
+                {"row": row_number, "identifier": identifier})
         except (DuplicateDriverError, InvalidAssigneeError) as exc:
             db.session.rollback()
             stats["skipped"] += 1

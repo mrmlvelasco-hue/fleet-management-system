@@ -40,7 +40,8 @@ def start_import_job(app, job_id, import_fn, file_bytes, **import_kwargs):
                 ImportJobService.complete(
                     job_id, created_count=stats["created"],
                     skipped_count=stats["skipped"], errors=stats["errors"],
-                    total_rows=stats["total_rows"])
+                    total_rows=stats["total_rows"],
+                    created_items=stats.get("created_items", []))
                 db.session.commit()
             except Exception as exc:
                 db.session.rollback()

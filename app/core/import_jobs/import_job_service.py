@@ -35,13 +35,16 @@ class ImportJobService:
 
     @staticmethod
     def complete(job_id, created_count, skipped_count, errors,
-                 total_rows=None):
+                 total_rows=None, created_items=None):
         job = ImportJob.query.get(job_id)
         if job is not None:
             job.status = "done"
             job.created_count = created_count
             job.skipped_count = skipped_count
             job.errors = errors
+            # Optional kwarg (defaults to []) so every pre-v317 caller
+            # that only knows about errors/counts keeps working unchanged.
+            job.created_items = created_items if created_items is not None else []
             # total_rows at creation was only ever the client's own
             # prior-dry-run guess, used as the progress bar's
             # denominator while running. The import's own count, once

@@ -28,6 +28,10 @@ class ImportJob(db.Model):
     created_count = db.Column(db.Integer, nullable=True)
     skipped_count = db.Column(db.Integer, nullable=True)
     errors = db.Column(db.JSON, nullable=True)
+    # v317: which rows actually succeeded ({row, identifier}, same shape
+    # as `errors` minus `problems`) -- `errors` alone told you what
+    # failed, never what to check a migration's source sheet against.
+    created_items = db.Column(db.JSON, nullable=True)
     created_by = db.Column(db.Integer, nullable=True)
     created_at = db.Column(db.DateTime,
                             default=lambda: datetime.now(timezone.utc),

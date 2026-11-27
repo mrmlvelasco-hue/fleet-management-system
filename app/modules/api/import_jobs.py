@@ -30,4 +30,5 @@ def import_job_status(api_user, job_id):
         "created_count": job.created_count,
         "skipped_count": job.skipped_count,
         "errors": job.errors or [],
+        "created_items": job.created_items or [],
     })
