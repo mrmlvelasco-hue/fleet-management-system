@@ -228,6 +228,14 @@ def import_vehicles(file_stream, dry_run: bool = True,
              "created_items": [], "blockers": import_blockers()}
     svc = VehicleService()
 
+    # Read once per import call, not per row: System Administration's
+    # "per call, not cached" convention is about a parameter taking
+    # effect on the very next request, not within the same workbook.
+    from app.modules.system_admin.services.system_parameter_service import (
+        SystemParameterService)
+    require_identifier = SystemParameterService().get(
+        "REQUIRE_VEHICLE_IDENTIFIER", default=True)
+
     # Found 2026-11-14: a 391-row import's preview (dry_run) reported far
     # fewer problems than the real commit hit. Two rows in the SAME file
     # sharing a conduction/plate/engine/chassis number is invisible to a
@@ -271,7 +279,7 @@ def import_vehicles(file_stream, dry_run: bool = True,
             progress_callback(stats["total_rows"])
         errors = []
 
-        if not conduction and not plate:
+        if require_identifier and not conduction and not plate:
             errors.append("needs a conduction_number or a plate_number")
 
         vt_code = (get("vehicle_type_code") or "").upper()

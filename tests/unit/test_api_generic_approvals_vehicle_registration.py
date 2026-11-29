@@ -21,6 +21,7 @@ that table 404'd with {"message": "Not found."} regardless of which
 approval level the caller was deciding.
 """
 import json
+import uuid
 from datetime import date
 
 import pytest
@@ -65,7 +66,8 @@ def _registration(env, vehicle=None):
     if vehicle is None:
         vehicle = VehicleService().create(
             vehicle_type_id=env["vt"].id, brand="Toyota", model="Hilux",
-            year=2024, branch_id=env["branch"].id)
+            year=2024, branch_id=env["branch"].id,
+            conduction_number=f"VRGA-{uuid.uuid4().hex[:8]}")
     return VehicleRegistrationService().create(
         vehicle_id=vehicle.id, registration_type="NEW",
         registration_date=date.today(), validity_years=3, or_cr_cost=1500,

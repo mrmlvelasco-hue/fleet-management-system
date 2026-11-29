@@ -605,6 +605,18 @@ def _seed_system_parameters() -> None:
          "document type codes from Lookups (ATTACHMENT_DOC_TYPE), "
          "separated by commas. Codes starting with PHOTO must be image "
          "files."),
+        # Found 2026-11-29: the Excel importer has always hardcoded this
+        # exact requirement with no way to switch it off, while the
+        # single-vehicle form and API enforced nothing at all -- the two
+        # paths disagreed with each other, and a migration with legacy
+        # vehicles missing both on file had no escape. Brought in line
+        # with every other creation rule in this codebase: default is
+        # STRICT (what the importer already did), switchable the same
+        # way REQUIRE_EMPLOYEE_NUMBER is for drivers.
+        ("REQUIRE_VEHICLE_IDENTIFIER", "true", "BOOLEAN", "VEHICLE",
+         "Require a Plate Number or a Conduction Number when enrolling a "
+         "vehicle. Switch OFF while migrating legacy records whose "
+         "plate/conduction number is not on file, then ON again."),
         # Rescue Map / vehicle location. Read through
         # vehicle_location/service.py PARAMETERS, which carries the same
         # defaults for an install that has not run the seed.

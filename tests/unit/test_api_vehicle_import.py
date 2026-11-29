@@ -27,6 +27,7 @@ from app.modules.master_data.org.service import (
 from app.modules.master_data.reference.service import VehicleTypeService
 from app.modules.master_data.vehicle.import_service import TEMPLATE_COLUMNS
 from app.modules.master_data.vehicle.models import Vehicle
+from app.modules.system_admin.models import SystemParameter
 from app.modules.user_management.models import Permission, Role, User
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -80,6 +81,23 @@ GOOD = {"conduction_number": "VI-001", "vehicle_type_code": "LV-VI",
 BAD = {"conduction_number": "VI-002", "vehicle_type_code": "NOPE",
        "branch_code": "BR-VI", "brand": "Toyota", "model": "Vios",
        "year": 2022}
+
+
+def _param(db, code, value, group="VEHICLE"):
+    row = SystemParameter.query.filter_by(code=code).first()
+    if row is None:
+        row = SystemParameter(code=code, value=str(value),
+                              data_type="BOOLEAN", group_name=group,
+                              description=f"Migration switch: {code}",
+                              is_active=True)
+        db.session.add(row)
+    else:
+        row.value = str(value)
+    db.session.commit()
+
+
+def _problems(body):
+    return {e["identifier"]: " | ".join(e["problems"]) for e in body["errors"]}
 
 
 def _post(client, buf, commit=None, user="importer", name="vehicles.xlsx"):
@@ -156,6 +174,47 @@ def test_commit_zero_is_still_a_preview(client, db, env):
     r = _post(client, _sheet([GOOD]), commit="0")
     assert r.get_json()["dry_run"] is True
     assert Vehicle.query.filter_by(conduction_number="VI-001").count() == 0
+
+
+# ── identifier requirement is configurable (2026-11-29) ─────────────────────
+# Same migration rationale as REQUIRE_EMPLOYEE_NUMBER for drivers: a legacy
+# fleet import often has vehicles with neither a plate nor a conduction
+# number on file yet, and the rule otherwise blocks the whole row with no
+# way to switch it off.
+
+def test_blank_identifier_is_rejected_by_default(client, db, env):
+    row = {"vehicle_type_code": "LV-VI", "branch_code": "BR-VI",
+          "brand": "Toyota", "model": "Vios", "year": 2022}
+    body = _commit_and_wait(client, _sheet([row]))
+    assert body["created"] == 0 and body["skipped"] == 1
+    assert ("needs a conduction_number or a plate_number"
+           in _problems(body)["(blank)"])
+
+
+def test_blank_identifier_is_accepted_when_the_parameter_is_off(
+        client, db, env):
+    _param(db, "REQUIRE_VEHICLE_IDENTIFIER", "NO")
+    row = {"vehicle_type_code": "LV-VI", "branch_code": "BR-VI",
+          "brand": "Toyota", "model": "Vios", "year": 2022}
+    body = _commit_and_wait(client, _sheet([row]))
+    assert body["created"] == 1 and body["skipped"] == 0
+    v = Vehicle.query.filter_by(brand="Toyota", model="Vios").one()
+    assert v.plate_number is None and v.conduction_number is None
+
+
+def test_two_blank_identifiers_in_one_file_both_import(client, db, env):
+    """Neither column is UNIQUE-checked against an empty value, but
+    confirm two rows that both leave it blank don't false-collide the
+    way two matching real numbers would."""
+    _param(db, "REQUIRE_VEHICLE_IDENTIFIER", "NO")
+    rows = [
+        {"vehicle_type_code": "LV-VI", "branch_code": "BR-VI",
+         "brand": "Toyota", "model": "Vios", "year": 2022},
+        {"vehicle_type_code": "LV-VI", "branch_code": "BR-VI",
+         "brand": "Honda", "model": "City", "year": 2023},
+    ]
+    body = _commit_and_wait(client, _sheet(rows))
+    assert body["created"] == 2 and body["skipped"] == 0
 
 
 # ── Batch 9: Company-scoped import (API layer) ─────────────────────────

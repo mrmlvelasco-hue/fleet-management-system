@@ -742,6 +742,29 @@ def _validation_response(exc):
                     "fields": {field: str(exc)}}), 400
 
 
+@bp.route("/drivers/creation-requirements", methods=["GET"])
+@api_auth_required("driver.create")
+def driver_creation_requirements(api_user):
+    """Whether Employee Number is currently mandatory for a new driver
+    or assignee.
+
+    {require_employee_number}. Same pattern as
+    /vehicles/enrollment-requirements: asked by the form on every open
+    rather than built into it, so switching REQUIRE_EMPLOYEE_NUMBER in
+    System Administration changes what the form shows immediately. The
+    backend remains the real gate either way (DriverService.create) --
+    this only lets the Employee Number field's required indicator agree
+    with it, rather than always claiming the field is mandatory even
+    during a migration window where it has deliberately been switched
+    off.
+    """
+    from app.modules.system_admin.services.system_parameter_service import (
+        SystemParameterService)
+    require_employee_number = SystemParameterService().get(
+        "REQUIRE_EMPLOYEE_NUMBER", default=True)
+    return jsonify({"require_employee_number": bool(require_employee_number)})
+
+
 @bp.route("/drivers", methods=["POST"])
 @api_auth_required("driver.create")
 def create_driver(api_user):

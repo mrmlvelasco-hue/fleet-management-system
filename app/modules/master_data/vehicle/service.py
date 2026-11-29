@@ -132,6 +132,23 @@ class VehicleService:
         any that are supplied are filed either way. user: recorded as
         the uploader.
         """
+        # CONFIGURABLE, same migration rationale as the Driver
+        # constraints (REQUIRE_EMPLOYEE_NUMBER etc.): a legacy vehicle's
+        # paper record sometimes has neither a plate nor a conduction
+        # number on file yet, and create() raising here would block the
+        # whole row. Read PER CALL, never cached -- a parameter flipped
+        # in System Administration takes effect immediately. Default is
+        # STRICT: this used to be enforced only by the Excel importer,
+        # with no way to switch it off; now the single-vehicle form, the
+        # API and the importer all agree on one configurable rule.
+        from app.modules.system_admin.services.system_parameter_service import (
+            SystemParameterService)
+        if SystemParameterService().get("REQUIRE_VEHICLE_IDENTIFIER",
+                                        default=True):
+            if not conduction_number and not plate_number:
+                raise InvalidVehicleDataError(
+                    "Conduction Number or Plate Number is required.")
+
         if conduction_number and Vehicle.query.filter_by(
                 conduction_number=conduction_number).first():
             raise DuplicateVehicleError(
