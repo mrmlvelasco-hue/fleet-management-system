@@ -700,7 +700,25 @@ def approval_card(api_user, reference_table, reference_id):
                     ApprovalAction.action.in_(_DECISIONS))
             .order_by(ApprovalAction.id.desc()).first())
     if task is None and mine is None:
-        return _not_found()
+        # Not a participant in THIS approval chain -- but a decided
+        # document still gets a notification to everyone its module's
+        # own notification rules name (e.g. "MO: Approved Final" to a
+        # Fleet Officer who never had a task on it), and that
+        # notification links straight here. Someone who can already
+        # open the underlying document on its own merits (the same
+        # permission + org-scope check its own detail route applies)
+        # isn't an id-enumeration risk, so let them read the card too;
+        # `can_act` below still comes out false since there's no task.
+        entry_fn = REGISTRY.get(reference_table)
+        entry = entry_fn() if entry_fn else None
+        visible = (
+            entry is not None
+            and api_user.has_permission(entry.permission)
+            and entry.service().get_visible(reference_id, api_user)
+            is not None
+        )
+        if not visible:
+            return _not_found()
 
     row = _rows_by_ref([(reference_table, reference_id)]).get(
         (reference_table, reference_id))

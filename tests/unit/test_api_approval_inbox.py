@@ -280,6 +280,35 @@ def test_card_is_404_to_someone_with_no_part_in_it(db, client, env):
     assert status == 404
 
 
+def test_card_is_visible_to_a_viewer_with_no_part_in_it(db, client, env):
+    """A notification about a decided document (e.g. "MO: Approved
+    Final") goes out by the module's own notification rules, not by
+    approval-task membership -- it can reach someone who was never a
+    pending approver and never recorded a decision. Mutation guard: this
+    only passes because approval_card() now also checks
+    has_permission(entry.permission) + entry.service().get_visible();
+    revert that and this 404s like test_card_is_404_to_someone_with_no_
+    part_in_it."""
+    o = _submitted_order(env)
+    MaintenanceOrderService().approve(o.id, user=env["l1"])
+    MaintenanceOrderService().approve(o.id, user=env["l2"])
+    _db.session.commit()
+
+    view = Permission.query.filter(
+        Permission.code.in_(["maintenanceorder.view"])).all()
+    role = Role(name="Fleet Observer")
+    role.permissions = list(view)
+    _db.session.add(role)
+    _user("inbox_viewer", [role])
+    _db.session.commit()
+
+    status, card = _get(
+        client, f"/api/v1/approvals/maintenance_orders/{o.id}/card",
+        "inbox_viewer")
+    assert status == 200
+    assert card["can_act"] is False
+
+
 def test_card_for_unknown_table_is_404(db, client, env):
     status, _ = _get(client, "/api/v1/approvals/unicorns/1/card",
                      "inbox_l1")
