@@ -125,6 +125,11 @@ def _refresh_cookie_secure(env=None) -> bool:
         not in _FALSEY
 
 
+def _load_features() -> dict:
+    from app.core.feature_flags import load_features
+    return load_features()
+
+
 def _build_database_uri() -> str:
     """Build the SQLAlchemy URI.
 
@@ -165,6 +170,12 @@ def _build_engine_options(uri: str) -> dict:
 
 class BaseConfig:
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-secret-key")
+    # Optional modules switched by the operator in .env
+    # (FMS_INCIDENT_MODULE_ENABLED, FMS_VEHICLE_QR_ENABLED). Read ONCE at
+    # start-up -- changing .env needs a restart, by design; these are
+    # deployment decisions, not System Parameters. Both default OFF. See
+    # app/core/feature_flags.py.
+    FMS_FEATURES = _load_features()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # Hard ceiling on a request body, enforced by Werkzeug BEFORE the
     # request is read into memory.
@@ -309,6 +320,11 @@ class TestingConfig(BaseConfig):
     # SQLite URI this class uses -- otherwise it would inherit
     # MySQL-only pool options that StaticPool rejects outright.
     SQLALCHEMY_ENGINE_OPTIONS = _build_engine_options(SQLALCHEMY_DATABASE_URI)
+    # Pinned, not read from the environment: a developer's own .env must
+    # not change what the suite tests. The suite exercises both optional
+    # modules as ENABLED; the disabled path is covered by tests that
+    # flip app.config["FMS_FEATURES"] themselves.
+    FMS_FEATURES = {"incident": True, "vehicle_qr": True}
 
 
 class ProductionConfig(BaseConfig):

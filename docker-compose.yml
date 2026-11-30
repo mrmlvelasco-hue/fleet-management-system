@@ -110,6 +110,12 @@ services:
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_SENDER: ${MAIL_SENDER:-}
+      # Optional modules (app/core/feature_flags.py). Read once at
+      # start-up: after changing .env run `docker compose up -d` so the
+      # containers are RECREATED -- a plain `restart` keeps the old
+      # environment. Both default to false when missing from .env.
+      FMS_INCIDENT_MODULE_ENABLED: ${FMS_INCIDENT_MODULE_ENABLED:-false}
+      FMS_VEHICLE_QR_ENABLED: ${FMS_VEHICLE_QR_ENABLED:-false}
     ports:
       - "${WEB_PORT:-8000}:8000"
     volumes:
@@ -138,6 +144,10 @@ services:
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_SENDER: ${MAIL_SENDER:-}
+      # Same switches as `web`, so scheduled jobs agree with the API
+      # about which optional modules exist.
+      FMS_INCIDENT_MODULE_ENABLED: ${FMS_INCIDENT_MODULE_ENABLED:-false}
+      FMS_VEHICLE_QR_ENABLED: ${FMS_VEHICLE_QR_ENABLED:-false}
     volumes:
       - fms_uploads:/app/uploads
 

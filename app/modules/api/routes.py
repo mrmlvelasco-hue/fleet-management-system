@@ -22,6 +22,7 @@ from flask import Blueprint, jsonify, request
 from app.extensions import db
 from app.modules.api.auth import api_auth_required, issue_token
 from app.modules.api.pagination import default_page_size
+from app.core.feature_flags import enabled_features
 from app.modules.api.session_settings import (
     session_timeout_minutes, session_warning_minutes,
     session_remember_policy, refresh_token_lifetime, ALWAYS_TIMEOUT)
@@ -368,6 +369,12 @@ def me(api_user):
         # ALWAYS_TIMEOUT.
         "session_remember_policy": session_remember_policy(),
         "session_warning_minutes": session_warning_minutes(),
+        # Optional modules switched on for this deployment (.env, read
+        # at start-up). Plain booleans, the same for every user --
+        # whether a user may USE a module is still their permissions.
+        # Frontends use this only to decide what to draw; the API
+        # enforces it independently (app/core/feature_flags.py).
+        "features": enabled_features(),
         # Always present, null when unlinked. A client forced to tell
         # "no assignee" from "this server predates the field app" by a
         # missing key ends up guessing.

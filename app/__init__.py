@@ -141,6 +141,12 @@ def create_app(config_name: str | None = None) -> Flask:
     from app.modules.api import admin_ops as _api_admin_ops  # noqa: F401
     from app.modules.api import import_jobs as _api_import_jobs  # noqa: F401
     app.register_blueprint(api_v1_bp)
+    # Optional modules switched off in .env (FMS_INCIDENT_MODULE_ENABLED,
+    # FMS_VEHICLE_QR_ENABLED) answer FEATURE_DISABLED for every path
+    # under their /api/v1 prefix before routing -- the safety net behind
+    # each endpoint's own @feature_required. See app/core/feature_flags.py.
+    from app.core.feature_flags import install_api_guard
+    install_api_guard(app)
     # CSRF protects COOKIE-authenticated form posts: the browser attaches
     # the session automatically, so a third-party page could otherwise
     # trigger an authenticated request. The API authenticates from an
