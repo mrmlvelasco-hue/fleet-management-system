@@ -147,6 +147,16 @@ def build_vehicle_list(api_user):
     # against 3s for the whole fleet.
     enriched = _enrich(rows)
 
+    # QR status, only while the optional QR module is switched on --
+    # with it off the list carries no trace of it. One query for the
+    # whole page, not one per row.
+    from app.core.feature_flags import is_enabled
+    if is_enabled("vehicle_qr"):
+        from app.modules.vehicle_qr.service import VehicleQrService
+        active = VehicleQrService().active_map([r["id"] for r in enriched])
+        for row in enriched:
+            row["qr_generated"] = row["id"] in active
+
     return jsonify({
         "items": enriched,
         "total": total,
