@@ -137,6 +137,16 @@ def _parent_visible(reference_table, reference_id, api_user):
         # it -- reported from UAT as "we cannot check or view the
         # picture or download".
         return _visible_checklist(reference_id, api_user) is not None
+    if reference_table == "incidents":
+        # Optional module: while it is switched off its photos are as
+        # unreachable as the rest of it -- this download route lives
+        # outside /incidents, so the prefix guard does not cover it.
+        from app.core.feature_flags import is_enabled
+        if not is_enabled("incident"):
+            return False
+        from app.modules.incident.service import IncidentService
+        return IncidentService().get_visible(reference_id, api_user) \
+            is not None
     return False
 
 
@@ -168,6 +178,7 @@ _DOC_TYPE_FOR_TABLE = {
     "vehicle_movements": "VM",
     "atds": "ATD",
     "maintenance_invoices": "INV",
+    "incidents": "INC",
 }
 
 
@@ -358,7 +369,8 @@ def delete_attachment(api_user, attachment_id):
             "vehicle_registrations": "vehicleregistration.update",
             "vehicle_checklists": "checklist.update",
             "vehicle_movements": "vehiclemovement.update",
-            "atds": "atd.update"}.get(
+            "atds": "atd.update",
+            "incidents": "incident.update"}.get(
         att.reference_table)
     if need and not _can(api_user, need):
         return jsonify({"error": "forbidden",

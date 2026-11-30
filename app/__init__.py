@@ -75,6 +75,8 @@ def create_app(config_name: str | None = None) -> Flask:
     # exist whether or not the module is switched on, so switching it on
     # needs no migration and switching it off deletes nothing.
     from app.modules.vehicle_qr import models as _vqr  # noqa: F401
+    # Optional module (FMS_INCIDENT_MODULE_ENABLED) -- same reasoning.
+    from app.modules.incident import models as _incident  # noqa: F401
     from app.modules.history_migration import models as _histmig  # noqa: F401
     from app.modules.transactions.maintenance_order.auto_pr import (
         register_auto_pr)
@@ -141,6 +143,7 @@ def create_app(config_name: str | None = None) -> Flask:
     from app.modules.api import my_vehicles as _api_my  # noqa: F401
     from app.modules.api import vehicle_locations as _api_vloc  # noqa: F401
     from app.modules.api import vehicle_qr as _api_vqr  # noqa: F401
+    from app.modules.api import incidents as _api_incidents  # noqa: F401
     from app.modules.api import mobile_releases as _api_rel  # noqa: F401
     from app.modules.api import comments as _api_comments  # noqa: F401
     from app.modules.api import admin_ops as _api_admin_ops  # noqa: F401

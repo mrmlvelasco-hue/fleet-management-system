@@ -73,6 +73,9 @@ EVENTS = [
     "returned", "resubmitted", "cancelled", "pm_due_soon", "pm_overdue",
     "registration_due_soon", "registration_overdue", "DOCUMENT_COMMENT",
     "edited_after_submission",
+    # Accident & Incident Management (optional module). SUBMITTER =
+    # the person who reported the incident.
+    "incident_reported", "incident_status_changed",
 ]
 
 

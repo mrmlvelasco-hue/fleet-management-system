@@ -15,6 +15,10 @@ document numbers -- no per-module changes needed elsewhere.
 # url endpoint takes the record's primary key as `oid`/`rid`/etc. per each
 # blueprint's own convention, so it's stored as a callable below instead.
 _REGISTRY = {
+    # Optional Accident & Incident module. No legacy Jinja page, so no
+    # url callable (the third slot is unused; see _FRONTEND_PATHS).
+    "incidents": (
+        "app.modules.incident.models", "Incident", None),
     "maintenance_orders": (
         "app.modules.transactions.maintenance_order.models",
         "MaintenanceOrder",
@@ -147,6 +151,7 @@ def get_scope_items(reference_table: str, reference_id: int) -> list:
 # email link to open, and the only one Flask's url_for() can never
 # resolve on its own (it has no idea the React app even exists).
 _FRONTEND_PATHS = {
+    "incidents": "/incidents/{id}",
     "maintenance_orders": "/maintenance-orders/{id}",
     "purchase_requests": "/purchase-requests/{id}",
     "trip_tickets": "/trip-tickets/{id}",

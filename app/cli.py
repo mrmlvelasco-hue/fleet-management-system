@@ -1030,6 +1030,13 @@ def _seed_notification_rules() -> None:
         # The PMS due-check task dispatches these exact event codes.
         ("pm_due_soon", "IN_APP", "ROLE", "Fleet Officer"),
         ("pm_overdue", "IN_APP", "ROLE", "Fleet Officer"),
+
+        # Accident & Incident Management (optional module): a new report
+        # goes to the Fleet Officers; every status change goes back to
+        # whoever reported it. Seeded whether or not the module is
+        # switched on -- they fire only when incidents exist.
+        ("incident_reported", "IN_APP", "ROLE", "Fleet Officer"),
+        ("incident_status_changed", "IN_APP", "SUBMITTER", None),
     ]
 
     for event_code, channel, recipient_type, role_name in rules:

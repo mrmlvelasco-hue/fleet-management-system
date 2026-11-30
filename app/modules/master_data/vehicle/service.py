@@ -425,6 +425,80 @@ class VehicleService:
         from app.core.company_resolution import companies_in_scope
         return companies_in_scope(scope)
 
+    def apply_user_scope(self, query, user):
+        """Narrow a Vehicle query to what `user` may see.
+
+        The list screen's rule (org scope, then the assigned-vehicles
+        restriction), extracted unchanged from list_page() so another
+        module can ask the SAME question -- e.g. "incidents about
+        vehicles this user can see" -- without a second copy drifting
+        from this one. Applies scope only: no is_active/status filter.
+        """
+        from sqlalchemy import or_
+        from app.modules.user_management.org_scope_service import (
+            UserOrgScopeService)
+        if user is None:
+            return query
+        scope_svc = UserOrgScopeService()
+        scopes = scope_svc.list_for_user(user.id)
+        # No scopes assigned means unrestricted -- the same
+        # backward-compatibility rule covers() applies, and getting
+        # it wrong here would lock out every user an admin has not
+        # yet configured.
+        if scopes:
+            unrestricted = any(
+                sc.scope_type in ("GLOBAL", "COMPANY") for sc in scopes)
+            if not unrestricted:
+                ids = [sc.branch_id for sc in scopes
+                       if sc.scope_type == "BRANCH" and sc.branch_id]
+                allowed = [Vehicle.created_by == user.id]
+                if ids:
+                    allowed.append(Vehicle.branch_id.in_(ids))
+                # Stage 3D: the org-scope types added in v274 must be
+                # honoured HERE too, not only in list()'s Python
+                # check. Without this an ORG_COMPANY-scoped user fell
+                # through to the empty branch list and saw NOTHING on
+                # the paged screen while list() showed them their
+                # fleet -- the two disagreeing about the same
+                # question, which a test now pins.
+                # Access boundary: exactly the granted Company row(s),
+                # never widened to the whole company.
+                from app.core.company_resolution import (
+                    exact_company_filter)
+                for sc in scopes:
+                    if sc.scope_type == "ORG_COMPANY" and sc.company_id:
+                        allowed.append(
+                            exact_company_filter(Vehicle, sc.company_id))
+                    elif (sc.scope_type in ("ORG_REGION",
+                                            "ORG_AREA_DISTRICT")):
+                        for cid in self._companies_in_scope(sc):
+                            allowed.append(
+                                exact_company_filter(Vehicle, cid))
+                query = query.filter(or_(*allowed))
+
+        # Assignment scope, applied AFTER org scope and as a further
+        # narrowing -- never as an alternative to it. A vehicle
+        # assigned to someone in a branch their scope does not cover
+        # stays hidden, or an assignment would become a way around
+        # org scope.
+        #
+        # Note this also overrides the created_by escape above: a
+        # restricted assignee who happens to have created a vehicle
+        # record does not thereby keep sight of it once it is
+        # someone else's to drive.
+        if getattr(user, "restrict_to_assigned_vehicles", False):
+            from app.modules.user_management.assignee_scope_service import (
+                AssigneeScopeService)
+            assigned_ids = AssigneeScopeService().assigned_vehicle_ids(user)
+            # An empty list means "assigned nothing", which is a
+            # real answer and must render an empty fleet. Falling
+            # back to the branch here would reintroduce J1 through
+            # the very flag written to prevent it.
+            query = (query.filter(Vehicle.id.in_(assigned_ids))
+                     if assigned_ids
+                     else query.filter(db.false()))
+        return query
+
     def list_page(self, user=None, q=None, status=None, vehicle_type_id=None,
                   branch_id=None, company_id=None, sort="plate",
                   direction="asc", page=1, page_size=20,
@@ -465,65 +539,7 @@ class VehicleService:
             from app.core.company_resolution import company_filter
             query = query.filter(company_filter(Vehicle, company_id))
 
-        if user is not None:
-            scope_svc = UserOrgScopeService()
-            scopes = scope_svc.list_for_user(user.id)
-            # No scopes assigned means unrestricted -- the same
-            # backward-compatibility rule covers() applies, and getting
-            # it wrong here would lock out every user an admin has not
-            # yet configured.
-            if scopes:
-                unrestricted = any(
-                    sc.scope_type in ("GLOBAL", "COMPANY") for sc in scopes)
-                if not unrestricted:
-                    ids = [sc.branch_id for sc in scopes
-                           if sc.scope_type == "BRANCH" and sc.branch_id]
-                    allowed = [Vehicle.created_by == user.id]
-                    if ids:
-                        allowed.append(Vehicle.branch_id.in_(ids))
-                    # Stage 3D: the org-scope types added in v274 must be
-                    # honoured HERE too, not only in list()'s Python
-                    # check. Without this an ORG_COMPANY-scoped user fell
-                    # through to the empty branch list and saw NOTHING on
-                    # the paged screen while list() showed them their
-                    # fleet -- the two disagreeing about the same
-                    # question, which a test now pins.
-                    # Access boundary: exactly the granted Company row(s),
-                    # never widened to the whole company.
-                    from app.core.company_resolution import (
-                        exact_company_filter)
-                    for sc in scopes:
-                        if sc.scope_type == "ORG_COMPANY" and sc.company_id:
-                            allowed.append(
-                                exact_company_filter(Vehicle, sc.company_id))
-                        elif (sc.scope_type in ("ORG_REGION",
-                                                "ORG_AREA_DISTRICT")):
-                            for cid in self._companies_in_scope(sc):
-                                allowed.append(
-                                    exact_company_filter(Vehicle, cid))
-                    query = query.filter(or_(*allowed))
-
-            # Assignment scope, applied AFTER org scope and as a further
-            # narrowing -- never as an alternative to it. A vehicle
-            # assigned to someone in a branch their scope does not cover
-            # stays hidden, or an assignment would become a way around
-            # org scope.
-            #
-            # Note this also overrides the created_by escape above: a
-            # restricted assignee who happens to have created a vehicle
-            # record does not thereby keep sight of it once it is
-            # someone else's to drive.
-            if getattr(user, "restrict_to_assigned_vehicles", False):
-                from app.modules.user_management.assignee_scope_service import (
-                    AssigneeScopeService)
-                assigned_ids = AssigneeScopeService().assigned_vehicle_ids(user)
-                # An empty list means "assigned nothing", which is a
-                # real answer and must render an empty fleet. Falling
-                # back to the branch here would reintroduce J1 through
-                # the very flag written to prevent it.
-                query = (query.filter(Vehicle.id.in_(assigned_ids))
-                         if assigned_ids
-                         else query.filter(db.false()))
+        query = self.apply_user_scope(query, user)
 
         if status:
             query = query.filter(Vehicle.status == status)
