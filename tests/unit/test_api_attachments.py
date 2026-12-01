@@ -306,6 +306,69 @@ def test_document_type_is_optional(db, client, att_env):
     assert json.loads(r.get_data(as_text=True))["document_type"] is None
 
 
+def test_thumbnail_is_smaller_than_a_large_uploaded_photo(db, client,
+                                                           att_env):
+    """A list of vehicles shouldn't have to load full-size photos just
+    to show a thumbnail per row -- /thumbnail returns a small, fast
+    rendition instead, not the stored bytes."""
+    import io
+    from PIL import Image
+    _, vehicle = att_env
+    token = _token(client)
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 900), (10, 120, 200)).save(buf, "JPEG")
+    large = buf.getvalue()
+    att_id = json.loads(
+        _upload(client, vehicle.id, token, name="front.jpg",
+               data=large).get_data(as_text=True))["id"]
+
+    r = client.get(f"/api/v1/attachments/{att_id}/thumbnail",
+                   headers=_auth(token))
+    assert r.status_code == 200
+    assert r.mimetype == "image/jpeg"
+    assert len(r.data) < len(large)
+    with Image.open(io.BytesIO(r.data)) as im:
+        assert max(im.size) <= 160
+
+
+def test_thumbnail_follows_the_same_visibility_as_download(db, client,
+                                                            att_env):
+    """Same parent-visibility rule as /download -- a thumbnail must not
+    leak a photo from a vehicle the caller cannot otherwise see."""
+    from app.modules.user_management.org_scope_service import (
+        UserOrgScopeService)
+    from app.modules.master_data.org.service import BranchService
+    _, vehicle = att_env
+    token = _token(client)
+    att_id = json.loads(
+        _upload(client, vehicle.id, token,
+               data=b"%PDF-1.4 x").get_data(as_text=True))["id"]
+
+    # A user scoped to a DIFFERENT branch, so the vehicle above is
+    # outside what they may see (an unscoped user defaults to
+    # unrestricted, same backward-compatibility rule apply_user_scope
+    # documents, so this has to be an explicit out-of-branch scope, not
+    # merely no scope at all).
+    other_branch = BranchService().create(code="BR-THUMB", name="Elsewhere")
+    outsider = User(username="thumb_outsider", email="to@e.com",
+                    password_hash=hash_password("secret123"),
+                    is_active=True)
+    role = Role(name="Thumb Outsider")
+    role.permissions = Permission.query.filter(
+        Permission.code.in_(["vehicle.view"])).all()
+    outsider.roles = [role]
+    db.session.add_all([role, outsider])
+    db.session.commit()
+    UserOrgScopeService().assign(outsider.id, scope_type="BRANCH",
+                                 branch_id=other_branch.id)
+    db.session.commit()
+    outsider_token = _token(client, "thumb_outsider")
+
+    r = client.get(f"/api/v1/attachments/{att_id}/thumbnail",
+                   headers=_auth(outsider_token))
+    assert r.status_code == 404
+
+
 def test_an_unrecognised_document_type_is_rejected(db, client, att_env):
     """Validated by the service against the lookup. Accepting free text
     would let the field fill with variant spellings that no report could

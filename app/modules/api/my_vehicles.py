@@ -93,7 +93,7 @@ def _atd_category_label(atd):
     return atd.vehicle_type.name if atd.vehicle_type else None
 
 
-def _row(v, detail=False):
+def _row(v, detail=False, photo_ids=None):
     data = {
         "id": v.id,
         "plate_number": v.plate_number,
@@ -103,6 +103,10 @@ def _row(v, detail=False):
         "year": v.year,
         "current_odometer": v.current_odometer,
         "status": v.status,
+        # None when the vehicle has no PHOTO_FRONT on file -- the list
+        # tile falls back to a placeholder icon rather than requesting
+        # a thumbnail that doesn't exist.
+        "photo_front_attachment_id": (photo_ids or {}).get(v.id),
     }
     if detail:
         data.update({
@@ -123,6 +127,25 @@ def _row(v, detail=False):
     return data
 
 
+def _photo_front_ids(vehicle_ids):
+    """{vehicle_id: newest PHOTO_FRONT attachment id}, one query for
+    every vehicle in the list rather than one per row -- the N+1 a
+    per-vehicle lookup would otherwise add to a screen already fetched
+    for its own sake, not for its photos."""
+    if not vehicle_ids:
+        return {}
+    from app.core.models.attachment import Attachment
+    rows = (Attachment.query
+            .filter(Attachment.reference_table == "vehicles",
+                   Attachment.reference_id.in_(vehicle_ids),
+                   Attachment.document_type == "PHOTO_FRONT",
+                   Attachment.is_active.is_(True))
+            .order_by(Attachment.id.asc()).all())
+    # Ascending order then overwrite -- the last write per vehicle_id
+    # wins, which is the highest id, i.e. the most recently uploaded.
+    return {a.reference_id: a.id for a in rows}
+
+
 @bp.route("/my/vehicles", methods=["GET"])
 @api_auth_required("vehicle.view")
 def my_vehicles(api_user):
@@ -137,7 +160,9 @@ def my_vehicles(api_user):
         return jsonify({"items": [], "total": 0})
     rows = Vehicle.query.filter(Vehicle.id.in_(ids)).order_by(
         Vehicle.plate_number).all()
-    return jsonify({"items": [_row(v) for v in rows], "total": len(rows)})
+    photo_ids = _photo_front_ids(ids)
+    return jsonify({"items": [_row(v, photo_ids=photo_ids) for v in rows],
+                    "total": len(rows)})
 
 
 @bp.route("/my/vehicles/<int:vid>", methods=["GET"])
@@ -146,7 +171,7 @@ def my_vehicle_detail(api_user, vid):
     v = _assigned_vehicle(vid, api_user)
     if v is None:
         return _not_found()
-    return jsonify(_row(v, detail=True))
+    return jsonify(_row(v, detail=True, photo_ids=_photo_front_ids([vid])))
 
 
 @bp.route("/my/vehicles/<int:vid>/odometer", methods=["POST"])

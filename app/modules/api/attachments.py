@@ -344,6 +344,55 @@ def download_attachment(api_user, attachment_id):
         mimetype=att.mime_type or "application/octet-stream")
 
 
+#: Longest side, in pixels. A mobile list tile shows this at roughly
+#: 48-64dp; 160px covers that comfortably even at 2x device pixel
+#: ratio, while staying tiny next to a multi-megapixel phone photo
+#: (already shrunk once at upload -- see image_resize.py -- but a
+#: display-sized image is still far larger than a list thumbnail
+#: needs, and generating the small one again on every row would be
+#: the same cost paid for nothing).
+THUMBNAIL_MAX_DIMENSION = 160
+
+
+@bp.route("/attachments/<int:attachment_id>/thumbnail", methods=["GET"])
+@api_auth_required()
+def attachment_thumbnail(api_user, attachment_id):
+    """A small, fast-loading rendition of an image attachment.
+
+    Same visibility rule as /download (through the parent record), but
+    inline rather than as-attachment -- this is for an <img>/Image
+    widget to render directly, not to save. Resized on every request
+    rather than cached in a column: thumbnails are cheap to regenerate
+    (a few KB, one Pillow resize) and this way there is only ever one
+    stored copy of the file to keep consistent, never a second column
+    that can drift from it after a re-upload.
+
+    For anything shrink_to_max_dimension can't resize (not an image,
+    or a format it deliberately leaves alone -- see its own docstring)
+    this returns the original bytes unchanged; the mobile list simply
+    falls back to its placeholder icon on a non-image attachment.
+    """
+    att = _attachment_for(attachment_id, api_user)
+    if att is None:
+        return jsonify({"error": "not_found",
+                        "message": "Attachment not found."}), 404
+    from app.core.attachments.attachment_service import AttachmentService
+    from app.core.attachments.image_resize import shrink_to_max_dimension
+    data = AttachmentService().get_bytes(att) or b""
+    thumb = shrink_to_max_dimension(data, THUMBNAIL_MAX_DIMENSION,
+                                    mime_type=att.mime_type)
+    return send_file(
+        BytesIO(thumb),
+        as_attachment=False,
+        mimetype=att.mime_type or "application/octet-stream",
+        # A day is generous enough to spare a repeat view the request
+        # entirely, short enough that a replaced photo (same
+        # attachment id does not happen -- a re-upload creates a new
+        # row -- but a corrected one via delete+re-upload) is not
+        # stuck behind a stale cache for long.
+        max_age=86400)
+
+
 @bp.route("/attachments/<int:attachment_id>", methods=["DELETE"])
 @api_auth_required()
 def delete_attachment(api_user, attachment_id):

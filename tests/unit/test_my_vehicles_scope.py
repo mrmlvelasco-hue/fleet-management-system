@@ -131,6 +131,35 @@ def test_list_is_empty_for_an_unlinked_user(app, client, env):
     assert _body(r)["items"] == []
 
 
+def test_list_carries_the_newest_photo_front_attachment_id(app, client, env):
+    """The mobile list tile asks for a thumbnail by attachment id, not
+    by vehicle id -- one batched query (_photo_front_ids), not one
+    lookup per row. A vehicle with no PHOTO_FRONT on file gets None,
+    which the list tile reads as "show the placeholder icon"."""
+    from app.core.models.attachment import Attachment
+    _b, _vt, _ju, _mu, _j, _m, mine, _theirs = env
+
+    r = client.get("/api/v1/my/vehicles", headers=_hdr(client))
+    assert _body(r)["items"][0]["photo_front_attachment_id"] is None
+
+    older = Attachment(reference_table="vehicles", reference_id=mine.id,
+                       filename="front1.jpg", original_filename="front1.jpg",
+                       file_size=10, mime_type="image/jpeg",
+                       document_type="PHOTO_FRONT")
+    newer = Attachment(reference_table="vehicles", reference_id=mine.id,
+                       filename="front2.jpg", original_filename="front2.jpg",
+                       file_size=10, mime_type="image/jpeg",
+                       document_type="PHOTO_FRONT")
+    db.session.add_all([older, newer])
+    db.session.commit()
+
+    r2 = client.get("/api/v1/my/vehicles", headers=_hdr(client))
+    assert _body(r2)["items"][0]["photo_front_attachment_id"] == newer.id
+
+    r3 = client.get(f"/api/v1/my/vehicles/{mine.id}", headers=_hdr(client))
+    assert _body(r3)["photo_front_attachment_id"] == newer.id
+
+
 def test_a_released_vehicle_disappears_from_the_list(app, client, env):
     _b, _vt, _ju, _mu, _j, _m, mine, _theirs = env
     VehicleAssignmentService().release(mine.id, source="MANUAL")
