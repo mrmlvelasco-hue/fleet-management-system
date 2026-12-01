@@ -201,6 +201,81 @@ def test_lists_follow_vehicle_scope_and_own_reports(client, env, db):
     assert ids("otherdriver") == []
 
 
+def test_restrict_to_assigned_vehicles_narrows_incident_view_below_branch_scope(
+        client, env, db):
+    """A field account can hold incident.view (e.g. to track its own
+    vehicle's case) without that meaning "see every incident in the
+    branch" -- that is exactly what the per-user
+    restrict_to_assigned_vehicles flag (the "Only vehicles assigned to
+    this person" checkbox in User Maintenance) is for. It is NOT a
+    separate incident-module rule: IncidentService.visible_query()
+    already asks VehicleService.apply_user_scope() the same question
+    Vehicles/ATD/etc. ask, so switching the flag on for this user is
+    enough -- no code change needed, only confirming it actually
+    narrows below branch scope as documented. Admin/Fleet Supervisor
+    accounts are untouched because they simply don't have the flag.
+    """
+    from app.modules.master_data.driver.models import Driver
+    east = env["east_van"].branch_id
+    # A second East-branch vehicle, NOT assigned to the restricted user
+    # below -- without the flag, branch scope alone would show its
+    # incident too.
+    other_east_van = Vehicle(plate_number="EAST-999", brand="Isuzu",
+                             model="Elf", vehicle_type_id=env["east_van"]
+                             .vehicle_type_id, year=2021, branch_id=east,
+                             is_active=True, status="ACTIVE")
+    db.session.add(other_east_van)
+    db.session.flush()
+
+    role = Role(name="r-fieldviewer")
+    role.permissions = Permission.query.filter(
+        Permission.code.in_(["incident.view", "incident.create"])).all()
+    fieldviewer = User(username="fieldviewer", email="fv@e.com",
+                       is_active=True, password_hash=hash_password(PW),
+                       restrict_to_assigned_vehicles=True)
+    fieldviewer.roles = [role]
+    db.session.add_all([role, fieldviewer])
+    db.session.flush()
+    db.session.add(UserOrgScope(user_id=fieldviewer.id, scope_type="BRANCH",
+                                branch_id=east, is_active=True))
+    driver = Driver(first_name="Ana", last_name="Reyes",
+                    employee_number="EMP-INC2", user_id=fieldviewer.id,
+                    branch_id=east, is_active=True)
+    db.session.add(driver)
+    db.session.flush()
+    db.session.add(VehicleAssignment(vehicle_id=env["east_van"].id,
+                                     driver_id=driver.id, assigned_to=None,
+                                     source="ATD"))
+    mine = Incident(vehicle_id=env["east_van"].id, incident_type="BREAKDOWN",
+                    occurred_at=datetime.now(timezone.utc), description="x",
+                    status="SUBMITTED", reported_by=env["officer"].id,
+                    branch_id=east)
+    other = Incident(vehicle_id=other_east_van.id, incident_type="BREAKDOWN",
+                     occurred_at=datetime.now(timezone.utc), description="y",
+                     status="SUBMITTED", reported_by=env["officer"].id,
+                     branch_id=east)
+    db.session.add_all([mine, other])
+    db.session.commit()
+
+    r = client.get("/api/v1/incidents",
+                   headers=_hdr(client, "fieldviewer"))
+    assert r.status_code == 200, r.get_json()
+    ids = sorted(i["id"] for i in r.get_json()["items"])
+    # Same branch, same incident.view permission as "eastview" above --
+    # the ONLY difference is this flag, and it must cut `other` out.
+    assert ids == [mine.id], (
+        "restrict_to_assigned_vehicles did not narrow the incident list "
+        "to this user's assigned vehicle -- branch scope alone leaked "
+        "through")
+
+    # Officer (no restriction) still sees both East incidents plus the
+    # HQ one from the earlier part of this suite's env, proving the
+    # flag only narrows THIS user, not the module.
+    r2 = client.get("/api/v1/incidents", headers=_hdr(client, "officer"))
+    officer_ids = {i["id"] for i in r2.get_json()["items"]}
+    assert {mine.id, other.id} <= officer_ids
+
+
 def test_detail_out_of_scope_is_not_found(client, env, db):
     hq = Incident(vehicle_id=env["hq_van"].id, incident_type="BREAKDOWN",
                   occurred_at=datetime.now(timezone.utc), description="x",
