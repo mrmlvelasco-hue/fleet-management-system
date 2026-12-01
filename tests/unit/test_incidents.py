@@ -95,6 +95,18 @@ def _hdr(client, username):
     return {"Authorization": f"Bearer {r.get_json()['access_token']}"}
 
 
+def _native_hdr(client, username):
+    """Like _hdr, but logs in as the field app does (client: native),
+    so the resulting access token carries the claim
+    incidents_list()'s MOBILE_INCIDENT_HISTORY_DAYS narrowing checks.
+    Requires the user to have mobile_access=True (the channel gate)."""
+    r = client.post("/api/v1/auth/token",
+                    json={"username": username, "password": PW,
+                          "client": "native"})
+    assert r.status_code == 200, r.get_json()
+    return {"Authorization": f"Bearer {r.get_json()['access_token']}"}
+
+
 def _when(minutes_ago=30):
     return (datetime.now(timezone.utc)
             - timedelta(minutes=minutes_ago)).isoformat()
@@ -291,6 +303,93 @@ def test_detail_out_of_scope_is_not_found(client, env, db):
 def test_no_incident_permission_at_all_is_forbidden(client, env):
     assert client.get("/api/v1/incidents",
                       headers=_hdr(client, "nobody")).status_code == 403
+
+
+def test_native_mobile_sees_only_recent_incidents_web_sees_everything(
+        client, env, db):
+    """The field app's Incidents list is capped to
+    MOBILE_INCIDENT_HISTORY_DAYS (default 30) so a phone isn't paging
+    through years of history; FMS Web -- never a "client": "native"
+    token -- always sees the full list regardless. This is a UX limit
+    on the mobile channel, layered on top of (not instead of) the
+    vehicle-scope/own-report visibility rule already proven above.
+    """
+    env["officer"].mobile_access = True
+    db.session.commit()
+    recent = Incident(vehicle_id=env["east_van"].id, incident_type="BREAKDOWN",
+                      occurred_at=datetime.now(timezone.utc) - timedelta(days=2),
+                      description="recent", status="SUBMITTED",
+                      reported_by=env["officer"].id,
+                      branch_id=env["east_van"].branch_id)
+    old = Incident(vehicle_id=env["east_van"].id, incident_type="BREAKDOWN",
+                   occurred_at=datetime.now(timezone.utc) - timedelta(days=45),
+                   description="old", status="SUBMITTED",
+                   reported_by=env["officer"].id,
+                   branch_id=env["east_van"].branch_id)
+    db.session.add_all([recent, old])
+    db.session.commit()
+
+    native_ids = {i["id"] for i in client.get(
+        "/api/v1/incidents",
+        headers=_native_hdr(client, "officer")).get_json()["items"]}
+    assert native_ids == {recent.id}, (
+        "native (mobile) caller should only see incidents within "
+        "MOBILE_INCIDENT_HISTORY_DAYS, not the full history")
+
+    web_ids = {i["id"] for i in client.get(
+        "/api/v1/incidents",
+        headers=_hdr(client, "officer")).get_json()["items"]}
+    assert old.id in web_ids and recent.id in web_ids, (
+        "FMS Web must never be narrowed by the mobile-only history "
+        "window")
+
+
+def test_mobile_incident_history_days_is_configurable(client, env, db):
+    """Lowering the System Parameter narrows the native window further
+    -- proves the limit is actually read from configuration each
+    request, not a hardcoded 30."""
+    from app.modules.system_admin.models import SystemParameter
+    from app.modules.system_admin.services.system_parameter_service import (
+        SystemParameterService)
+    env["officer"].mobile_access = True
+    # Tests don't run `flask seed all`, so the row doesn't exist yet --
+    # .set() only updates an existing parameter, it never creates one.
+    db.session.add(SystemParameter(code="MOBILE_INCIDENT_HISTORY_DAYS",
+                                   value="30", data_type="INTEGER",
+                                   group_name="MOBILE", is_active=True))
+    db.session.commit()
+    almost_old = Incident(vehicle_id=env["east_van"].id,
+                          incident_type="BREAKDOWN",
+                          occurred_at=datetime.now(timezone.utc)
+                          - timedelta(days=10),
+                          description="within 30, not within 5",
+                          status="SUBMITTED", reported_by=env["officer"].id,
+                          branch_id=env["east_van"].branch_id)
+    db.session.add(almost_old)
+    db.session.commit()
+
+    before = {i["id"] for i in client.get(
+        "/api/v1/incidents",
+        headers=_native_hdr(client, "officer")).get_json()["items"]}
+    assert almost_old.id in before
+
+    # 7 is the helper's own defensive floor (below it, a likely typo
+    # falls back to the 30-day default) -- 9 stays above that floor
+    # while still excluding the 10-day-old incident.
+    SystemParameterService().set("MOBILE_INCIDENT_HISTORY_DAYS", "9")
+    db.session.commit()
+    # mobile_incident_history_days() caches on flask.g, which this
+    # test's `app` fixture keeps alive for the whole test (one shared
+    # app_context across both client.get() calls, unlike a real
+    # per-request deployment) -- clear it so the second call re-reads
+    # the parameter instead of replaying the first call's answer.
+    from flask import g
+    g.pop("_fms_mobile_incident_days", None)
+
+    after = {i["id"] for i in client.get(
+        "/api/v1/incidents",
+        headers=_native_hdr(client, "officer")).get_json()["items"]}
+    assert almost_old.id not in after
 
 
 def test_summary_counts_by_status(client, env):

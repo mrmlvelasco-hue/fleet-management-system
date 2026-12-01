@@ -21,12 +21,24 @@ attachments._parent_visible).
 
 Out-of-scope or unknown incidents are 404, never 403: a 403 would
 confirm the incident exists.
+
+GET /incidents further narrows to the last MOBILE_INCIDENT_HISTORY_DAYS
+days (System Parameters -> MOBILE, default 30) when the caller is the
+native field app (its access token carries "client": "native" --
+see auth.issue_token / auth.is_native_api_request). FMS Web is never
+native and always sees the full history; this is a mobile-UX limit on
+how much a phone has to load and page through, not a visibility rule
+-- it narrows an already-scoped query the same way a date filter would,
+never widens it.
 """
+from datetime import datetime, timedelta, timezone
+
 from flask import jsonify, request
 from sqlalchemy import func, or_
 
 from app.core.feature_flags import feature_required
-from app.modules.api.auth import api_auth_required
+from app.modules.api.auth import api_auth_required, is_native_api_request
+from app.modules.api.mobile_settings import mobile_incident_history_days
 from app.modules.api.routes import bp
 from app.modules.incident.models import Incident
 from app.modules.incident.service import (
@@ -149,6 +161,16 @@ def incidents_list(api_user):
         return _forbidden_module()
     svc = IncidentService()
     q = svc.visible_query(api_user)
+    if is_native_api_request():
+        # Mobile-only narrowing, never a visibility rule: FMS Web (not
+        # native) keeps the full history regardless of this value.
+        # occurred_at is stored naive UTC (see incident/service.py's
+        # _naive_utc) -- the cutoff must match or every comparison
+        # would be off by the server's UTC offset (none here, but the
+        # convention is what every other query in this schema follows).
+        cutoff = (datetime.now(timezone.utc).replace(tzinfo=None)
+                 - timedelta(days=mobile_incident_history_days()))
+        q = q.filter(Incident.occurred_at >= cutoff)
     args = request.args
     if args.get("mine") == "1":
         q = q.filter(Incident.reported_by == api_user.id)

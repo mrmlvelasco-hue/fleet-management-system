@@ -458,6 +458,14 @@ def _seed_system_parameters() -> None:
         ("MAX_FAILED_LOGIN_ATTEMPTS", "5", "INTEGER", "SECURITY",
          "Max failed login attempts before lockout"),
 
+        # ── Mobile (FMS Field app) ─────────────────────────────────────
+        ("MOBILE_INCIDENT_HISTORY_DAYS", "30", "INTEGER", "MOBILE",
+         "How many days back the FMS Field app's Incidents list reaches, "
+         "counted from today. Keeps the mobile list to recent, "
+         "actionable records; does not affect FMS Web, which always "
+         "shows the full history. An invalid value falls back "
+         "automatically."),
+
         # ── Password policy (VEMS: System Configuration) ──────────────
         ("PASSWORD_WARNING_DAYS", "30", "INTEGER", "PASSWORD_POLICY",
          "Days before expiry to start warning the user"),

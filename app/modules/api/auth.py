@@ -28,7 +28,8 @@ def _secret() -> str:
     return current_app.config["SECRET_KEY"]
 
 
-def issue_token(user: User, ttl_hours: int = TOKEN_TTL_HOURS) -> dict:
+def issue_token(user: User, ttl_hours: int = TOKEN_TTL_HOURS, *,
+                is_native: bool = False) -> dict:
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(hours=ttl_hours)
     payload = {
@@ -41,6 +42,16 @@ def issue_token(user: User, ttl_hours: int = TOKEN_TTL_HOURS) -> dict:
         "iat": now,
         "exp": expires_at,
     }
+    if is_native:
+        # Carried on the ACCESS token (not just checked at login) so any
+        # endpoint can ask "is this call coming from the field app" on
+        # every request, the same explicit-opt-in channel signal
+        # routes.py's _is_native_client already uses at /auth/token --
+        # never sniffed from User-Agent. First use: incidents_list()
+        # narrows a native caller's history window (see
+        # app/modules/api/mobile_settings.py); a browser session never
+        # carries this claim, so the React app is never affected.
+        payload["client"] = "native"
     token = jwt.encode(payload, _secret(), algorithm="HS256")
     return {
         "access_token": token,
@@ -83,32 +94,45 @@ def _issued_before_password_change(payload, user) -> bool:
 
 def _user_from_request():
     """Resolve the caller from the Authorization header, or return
-    (None, error_message)."""
+    (None, error_message, None). Third element is the decoded payload,
+    so callers can read channel claims like "client": "native" without
+    re-decoding the token themselves."""
     header = request.headers.get("Authorization", "")
     if not header.startswith("Bearer "):
         return None, "Missing or malformed Authorization header. Expected "\
-                     "'Authorization: Bearer <token>'."
+                     "'Authorization: Bearer <token>'.", None
     token = header[7:].strip()
     try:
         payload = jwt.decode(token, _secret(), algorithms=["HS256"])
         if payload.get("typ") == "refresh":
-            return None, "Refresh tokens cannot be used to call the API."
+            return None, "Refresh tokens cannot be used to call the API.", \
+                None
     except jwt.ExpiredSignatureError:
         return None, "Token has expired. Request a new one from "\
-                     "/api/v1/auth/token."
+                     "/api/v1/auth/token.", None
     except jwt.InvalidTokenError:
-        return None, "Invalid token."
+        return None, "Invalid token.", None
 
     user = db.session.get(User, int(payload.get("sub", 0)))
     if user is None or not user.is_active:
         # Covers a token issued before the account was disabled -- the
         # token itself is still cryptographically valid, so the account
         # state must be re-checked on every request, not just at login.
-        return None, "User account is no longer active."
+        return None, "User account is no longer active.", None
     if _issued_before_password_change(payload, user):
         return None, "Token was issued before the password was changed. "\
-                     "Sign in again."
-    return user, None
+                     "Sign in again.", None
+    return user, None, payload
+
+
+def is_native_api_request() -> bool:
+    """Whether the current request's access token carries the
+    "client": "native" claim issue_token() embeds for a mobile login or
+    refresh. False for every browser/React request, and for a native
+    token issued before this claim existed (an old session simply
+    behaves like a browser until it next logs in or refreshes)."""
+    from flask import g
+    return bool(getattr(g, "fms_api_is_native", False))
 
 
 def api_auth_required(permission: str = None):
@@ -118,7 +142,7 @@ def api_auth_required(permission: str = None):
     def decorator(fn):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
-            user, error = _user_from_request()
+            user, error, token_payload = _user_from_request()
             if user is None:
                 return jsonify({"error": "unauthorized",
                                "message": error}), 401
@@ -140,6 +164,8 @@ def api_auth_required(permission: str = None):
             # UserOrgScopeService already uses for request-scoped state.
             from flask import g
             g.fms_api_user = user
+            g.fms_api_is_native = bool(
+                token_payload and token_payload.get("client") == "native")
             # Object-level authorization (v316, SEC-03): a document
             # addressed by id must be inside the caller's org scope (or
             # be one they are approving), not merely of a type their

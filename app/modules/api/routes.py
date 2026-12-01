@@ -136,7 +136,7 @@ def auth_token():
                                       set_refresh_cookie)
     refresh, expires_at = issue_refresh_token(
         user, lifetime=refresh_token_lifetime())
-    body = issue_token(user)
+    body = issue_token(user, is_native=_is_native_client(payload))
 
     # A native client asks for the refresh token in the BODY.
     #
@@ -233,7 +233,9 @@ def auth_refresh():
     # that gets lost, lent and resold.
     refresh, expires_at = issue_refresh_token(
         user, lifetime=refresh_token_lifetime())
-    body = issue_token(user)
+    # `supplied` (a body refresh token) is the same native signal
+    # `_is_native_client` checks at login -- a browser never has one.
+    body = issue_token(user, is_native=bool(supplied))
 
     # Answered the way it was asked. A client that sent its token in the
     # body gets the replacement there; a browser gets a fresh cookie and
