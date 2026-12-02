@@ -38,14 +38,20 @@ def test_unrecognised_value_takes_the_default_not_a_guess():
 
 def test_optional_modules_are_off_when_the_variables_are_missing():
     flags = ff.load_features(env={})
-    assert flags == {"incident": False, "vehicle_qr": False}
+    assert flags == {"incident": False, "vehicle_qr": False,
+                     "force_track": False}
 
 
 def test_each_flag_reads_its_own_variable():
     flags = ff.load_features(env={"FMS_INCIDENT_MODULE_ENABLED": "true"})
-    assert flags == {"incident": True, "vehicle_qr": False}
+    assert flags == {"incident": True, "vehicle_qr": False,
+                     "force_track": False}
     flags = ff.load_features(env={"FMS_VEHICLE_QR_ENABLED": "1"})
-    assert flags == {"incident": False, "vehicle_qr": True}
+    assert flags == {"incident": False, "vehicle_qr": True,
+                     "force_track": False}
+    flags = ff.load_features(env={"FMS_FORCE_TRACK_ENABLED": "yes"})
+    assert flags == {"incident": False, "vehicle_qr": False,
+                     "force_track": True}
 
 
 # ── Runtime checks ──────────────────────────────────────────────────
@@ -123,11 +129,12 @@ def test_api_guard_does_not_match_partial_segments(app, client):
     assert (resp.get_json() or {}).get("code") != "FEATURE_DISABLED"
 
 
-def test_testing_config_enables_both_modules(app):
+def test_testing_config_enables_every_optional_module(app):
     # The rest of the suite exercises the modules as enabled; the
     # disabled path is covered explicitly by tests that flip the flag.
     assert app.config["FMS_FEATURES"] == {"incident": True,
-                                          "vehicle_qr": True}
+                                          "vehicle_qr": True,
+                                          "force_track": True}
 
 
 # ── GET /api/v1/me carries the switches ─────────────────────────────
@@ -146,17 +153,22 @@ def _token_for_plain_user(db, client):
 
 def test_me_reports_the_switches(app, db, client):
     hdr = _token_for_plain_user(db, client)
-    app.config["FMS_FEATURES"] = {"incident": True, "vehicle_qr": False}
+    app.config["FMS_FEATURES"] = {"incident": True, "vehicle_qr": False,
+                                  "force_track": True}
     body = client.get("/api/v1/me", headers=hdr).get_json()
-    assert body["features"] == {"incident": True, "vehicle_qr": False}
+    assert body["features"] == {"incident": True, "vehicle_qr": False,
+                                "force_track": True}
     app.config["FMS_FEATURES"] = {"incident": False, "vehicle_qr": True}
     body = client.get("/api/v1/me", headers=hdr).get_json()
-    assert body["features"] == {"incident": False, "vehicle_qr": True}
+    # A flag missing from the config reads as off, never as on.
+    assert body["features"] == {"incident": False, "vehicle_qr": True,
+                                "force_track": False}
 
 
 def test_me_features_are_plain_booleans_only(app, db, client):
     # Nothing about env var names, labels or prefixes leaks to clients.
     hdr = _token_for_plain_user(db, client)
     body = client.get("/api/v1/me", headers=hdr).get_json()
-    assert set(body["features"]) == {"incident", "vehicle_qr"}
+    assert set(body["features"]) == {"incident", "vehicle_qr",
+                                     "force_track"}
     assert all(isinstance(v, bool) for v in body["features"].values())

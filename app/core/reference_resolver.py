@@ -19,6 +19,9 @@ _REGISTRY = {
     # url callable (the third slot is unused; see _FRONTEND_PATHS).
     "incidents": (
         "app.modules.incident.models", "Incident", None),
+    # Optional Emergency Force-Track module. Opened in FMS Field only.
+    "force_track_requests": (
+        "app.modules.force_track.models", "ForceTrackRequest", None),
     "maintenance_orders": (
         "app.modules.transactions.maintenance_order.models",
         "MaintenanceOrder",

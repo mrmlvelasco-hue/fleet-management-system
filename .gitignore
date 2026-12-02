@@ -7,3 +7,7 @@ instance/
 venv/
 .venv/
 celerybeat-schedule*
+
+# Server-side secret files (FCM service account), mounted into Docker.
+secrets/
+*service-account*.json

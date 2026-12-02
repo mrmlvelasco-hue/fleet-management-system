@@ -36,8 +36,10 @@ SOURCES = ("MANUAL", "AUTOMATIC")
 STATUSES = ("LIVE", "LAST_REPORTED", "STALE", "UNAVAILABLE")
 START_MODES = ("MANUAL", "AUTO")
 MAP_PROVIDERS = ("GOOGLE", "TILES")
+#: FORCE_TRACK_ENDED: an Emergency Force-Track session reached the end
+#: of its order (expired or cancelled by the fleet office).
 STOP_REASONS = ("USER", "PERMISSION_REVOKED", "GPS_DISABLED", "UNASSIGNED",
-                "SIGNED_OUT", "INTERRUPTED")
+                "SIGNED_OUT", "INTERRUPTED", "FORCE_TRACK_ENDED")
 
 DEFAULT_NOTICE = (
     "While tracking is on, FMS records this phone's location for the "

@@ -5,6 +5,7 @@ in .env and applied by restarting (or recreating) the services:
 
     FMS_INCIDENT_MODULE_ENABLED=true   Accident & Incident Management
     FMS_VEHICLE_QR_ENABLED=true        Vehicle QR Identification
+    FMS_FORCE_TRACK_ENABLED=true       Emergency Force-Track
 
 Why not System Parameters
 -------------------------
@@ -85,6 +86,15 @@ FEATURES: dict[str, FeatureSpec] = {
         env_var="FMS_VEHICLE_QR_ENABLED",
         label="Vehicle QR Identification",
         api_prefixes=("/api/v1/vehicle-qr",),
+    ),
+    # Emergency Force-Track: an authorised fleet officer starts location
+    # tracking on a driver's phone from the FMS Field app. Device
+    # registration (/api/v1/devices) is NOT under this switch -- it is
+    # generic push plumbing other modules can use later.
+    "force_track": FeatureSpec(
+        env_var="FMS_FORCE_TRACK_ENABLED",
+        label="Emergency Force-Track",
+        api_prefixes=("/api/v1/force-track", "/api/v1/my/force-track"),
     ),
 }
 

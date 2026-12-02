@@ -77,6 +77,12 @@ def create_app(config_name: str | None = None) -> Flask:
     from app.modules.vehicle_qr import models as _vqr  # noqa: F401
     # Optional module (FMS_INCIDENT_MODULE_ENABLED) -- same reasoning.
     from app.modules.incident import models as _incident  # noqa: F401
+    # Generic push plumbing (FMS Field installations) and the optional
+    # Emergency Force-Track module (FMS_FORCE_TRACK_ENABLED) -- same
+    # reasoning: tables and permissions exist whatever the switch says.
+    from app.modules.mobile_device import models as _mobile_device  # noqa: F401
+    from app.modules import force_track as _force_track_perms  # noqa: F401
+    from app.modules.force_track import models as _force_track  # noqa: F401
     from app.modules.history_migration import models as _histmig  # noqa: F401
     from app.modules.transactions.maintenance_order.auto_pr import (
         register_auto_pr)
@@ -144,6 +150,8 @@ def create_app(config_name: str | None = None) -> Flask:
     from app.modules.api import vehicle_locations as _api_vloc  # noqa: F401
     from app.modules.api import vehicle_qr as _api_vqr  # noqa: F401
     from app.modules.api import incidents as _api_incidents  # noqa: F401
+    from app.modules.api import mobile_devices as _api_devices  # noqa: F401
+    from app.modules.api import force_track as _api_force_track  # noqa: F401
     from app.modules.api import mobile_releases as _api_rel  # noqa: F401
     from app.modules.api import comments as _api_comments  # noqa: F401
     from app.modules.api import admin_ops as _api_admin_ops  # noqa: F401

@@ -687,6 +687,32 @@ def _seed_system_parameters() -> None:
          "is on.", "STRING", "VEHICLE_LOCATION",
          "The tracking notice drivers accept before tracking first starts. "
          "Edit to match the company's privacy notice."),
+
+        # ── Emergency Force-Track (optional, FMS_FORCE_TRACK_ENABLED) ──
+        ("FORCE_TRACK_INTERVAL_SECONDS", "10", "INTEGER", "FORCE_TRACK",
+         "How often (seconds) a phone under an Emergency Force-Track "
+         "order reports its position. Kept between 5 and 300 whatever is "
+         "entered here. Applies to orders issued after the change."),
+        ("FORCE_TRACK_DEFAULT_DURATION_MINUTES", "60", "INTEGER",
+         "FORCE_TRACK",
+         "Duration offered by default when an officer issues a "
+         "force-track order."),
+        ("FORCE_TRACK_MAX_DURATION_MINUTES", "240", "INTEGER", "FORCE_TRACK",
+         "Longest force-track order an officer may issue. Tracking always "
+         "ends on its own when the order's time runs out."),
+        ("FORCE_TRACK_NOTICE_TEXT",
+         "In an emergency -- an accident, a breakdown, a security incident, "
+         "or when you cannot be reached -- an authorised fleet officer can "
+         "start location tracking on this phone for the vehicle assigned "
+         "to you, even if you cannot open the app. It runs for a limited "
+         "time only, the reason is recorded and shown to you, and a "
+         "notification stays on screen the whole time. You cannot stop it "
+         "yourself; it ends when the time runs out or the fleet office "
+         "cancels it. Every request is logged.", "STRING", "FORCE_TRACK",
+         "The Emergency Force-Track notice each driver acknowledges in "
+         "FMS Field. Changing the wording asks every driver to "
+         "acknowledge it again. Edit to match the company's privacy "
+         "notice."),
         ("REQUIRE_DRIVER_LICENSE", "true", "BOOLEAN", "DRIVER",
          "Require License Number, Expiry and Type when enrolling a "
          "DRIVER-type assignee. Switch OFF while migrating legacy "
@@ -1045,6 +1071,12 @@ def _seed_notification_rules() -> None:
         # switched on -- they fire only when incidents exist.
         ("incident_reported", "IN_APP", "ROLE", "Fleet Officer"),
         ("incident_status_changed", "IN_APP", "SUBMITTER", None),
+        # Emergency Force-Track (optional module). SUBMITTER here is the
+        # person the message is about: the DRIVER for _requested (a
+        # second way the order reaches the phone, through the bell), the
+        # REQUESTING OFFICER for _started.
+        ("force_track_requested", "IN_APP", "SUBMITTER", None),
+        ("force_track_started", "IN_APP", "SUBMITTER", None),
     ]
 
     for event_code, channel, recipient_type, role_name in rules:

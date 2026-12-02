@@ -176,6 +176,13 @@ class BaseConfig:
     # deployment decisions, not System Parameters. Both default OFF. See
     # app/core/feature_flags.py.
     FMS_FEATURES = _load_features()
+    # Firebase Cloud Messaging (Emergency Force-Track wake-ups). Path to
+    # the Firebase service-account JSON, mounted read-only into the
+    # container -- a secret, so never a System Parameter (those are
+    # readable/editable from the UI) and never committed. Unset = push
+    # is off; the phone still picks commands up when the app opens.
+    FMS_FCM_SERVICE_ACCOUNT_FILE = (
+        os.environ.get("FMS_FCM_SERVICE_ACCOUNT_FILE", "").strip() or None)
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # Hard ceiling on a request body, enforced by Werkzeug BEFORE the
     # request is read into memory.
@@ -324,7 +331,9 @@ class TestingConfig(BaseConfig):
     # not change what the suite tests. The suite exercises both optional
     # modules as ENABLED; the disabled path is covered by tests that
     # flip app.config["FMS_FEATURES"] themselves.
-    FMS_FEATURES = {"incident": True, "vehicle_qr": True}
+    FMS_FEATURES = {"incident": True, "vehicle_qr": True,
+                    "force_track": True}
+    FMS_FCM_SERVICE_ACCOUNT_FILE = None
 
 
 class ProductionConfig(BaseConfig):

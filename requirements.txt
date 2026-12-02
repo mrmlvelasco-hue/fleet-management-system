@@ -16,6 +16,9 @@ pytest>=8.0
 python-dateutil>=2.9
 openpyxl
 PyJWT>=2.7
+# RS256 signing for the Firebase (FCM) service-account token --
+# app/core/push/fcm.py. PyJWT needs it for RSA keys.
+cryptography>=42
 gunicorn>=21.2
 beautifulsoup4>=4.12
 

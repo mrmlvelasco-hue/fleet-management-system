@@ -116,11 +116,19 @@ services:
       # environment. Both default to false when missing from .env.
       FMS_INCIDENT_MODULE_ENABLED: ${FMS_INCIDENT_MODULE_ENABLED:-false}
       FMS_VEHICLE_QR_ENABLED: ${FMS_VEHICLE_QR_ENABLED:-false}
+      FMS_FORCE_TRACK_ENABLED: ${FMS_FORCE_TRACK_ENABLED:-false}
+      # Firebase service-account JSON for push (Emergency Force-Track).
+      # A path INSIDE the container: put the file in ./secrets on the
+      # host (mounted read-only below). Empty = push off.
+      FMS_FCM_SERVICE_ACCOUNT_FILE: ${FMS_FCM_SERVICE_ACCOUNT_FILE:-}
     ports:
       - "${WEB_PORT:-8000}:8000"
     volumes:
       # Uploaded attachments must outlive the container.
       - fms_uploads:/app/uploads
+      # Server-side secrets that are files (the FCM service account).
+      # A missing ./secrets folder is created empty -- harmless.
+      - ./secrets:/run/fms-secrets:ro
 
   scheduler:
     build: .
@@ -148,8 +156,11 @@ services:
       # about which optional modules exist.
       FMS_INCIDENT_MODULE_ENABLED: ${FMS_INCIDENT_MODULE_ENABLED:-false}
       FMS_VEHICLE_QR_ENABLED: ${FMS_VEHICLE_QR_ENABLED:-false}
+      FMS_FORCE_TRACK_ENABLED: ${FMS_FORCE_TRACK_ENABLED:-false}
+      FMS_FCM_SERVICE_ACCOUNT_FILE: ${FMS_FCM_SERVICE_ACCOUNT_FILE:-}
     volumes:
       - fms_uploads:/app/uploads
+      - ./secrets:/run/fms-secrets:ro
 
   frontend:
     build:
