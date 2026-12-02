@@ -256,6 +256,14 @@ FIELD_ROLES = {
             "atd.view", "atd.create", "atd.update", "atd.print",
             "maintenanceorder.view", "maintenanceorder.create",
             "tripticket.view", "tripticket.create",
+            # Emergency Force-Track (FMS_FORCE_TRACK_ENABLED): the role
+            # that reviews checklists and maintains vehicles is also
+            # the one trusted to force-start a driver's tracking in an
+            # emergency. Without these three, canSeeForceTrack() on the
+            # phone is false for every Fleet Officer and the whole
+            # panel silently disappears -- there is no error, nothing
+            # to notice, it just isn't there.
+            "forcetrack.view", "forcetrack.create", "forcetrack.update",
         ],
     ),
 }
