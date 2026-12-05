@@ -316,3 +316,19 @@ def test_oath_renders_with_the_company_name_substituted(app, db, order):
     assert "{COMPANY_NAME}" not in out
     # Escaped, not raw: the value is data, the body is the markup.
     assert "Excellence Poultry &amp; Co." in out
+
+
+def test_printout_is_titled_vehicle_use_agreement(app, client, db, order):
+    """The printed heading matches the client's Appendix A.
+
+    The stored template's CODE is still OATH_OF_UNDERTAKING -- that key
+    is what every deployment's edited row is filed under -- but nothing
+    a signer reads should still say "Oath of Undertaking" when the body
+    they sign closes with "...embodied in this vehicle use agreement".
+    """
+    _login(client)
+    html = client.get(
+        f"/transactions/maintenance-orders/{order.id}/print-vam"
+    ).get_data(as_text=True)
+    assert "VEHICLE USE AGREEMENT" in html
+    assert "OATH OF UNDERTAKING" not in html

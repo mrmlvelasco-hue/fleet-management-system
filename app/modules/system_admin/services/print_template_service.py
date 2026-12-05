@@ -28,8 +28,13 @@ DASH = "\u2014"
 #: feature existed, must still be able to print the undertaking. The
 #: same pattern LookupService uses for its module-level registry.
 PRINT_TEMPLATE_DEFAULTS = {
+    # The CODE stays OATH_OF_UNDERTAKING even though the document is
+    # now titled "Vehicle Use Agreement": it is the key every existing
+    # deployment's stored row is filed under, and renaming it would
+    # orphan the wording a fleet manager has already edited. Only what
+    # people read changed.
     "OATH_OF_UNDERTAKING": (
-        "Oath of Undertaking",
+        "Vehicle Use Agreement",
         "Signed by the assignee and issued with every Vehicle "
         "Assignment Memo.",
         # Replaced on 2026-12-05 with the client's own Appendix A
