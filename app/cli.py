@@ -2182,9 +2182,13 @@ def printtemplate_reset(code, commit, force):
             fg="yellow")
         return
 
-    previous = PRINT_TEMPLATE_PREVIOUS_DEFAULTS.get(code)
+    # A tuple of every body this code has EVER been seeded with, oldest
+    # first -- a row matching any of them (not just the immediately
+    # prior one) was never hand-edited, just not yet brought forward
+    # through every wording change since.
+    previous = PRINT_TEMPLATE_PREVIOUS_DEFAULTS.get(code) or ()
     already_current = row.body_html == body
-    matches_previous = previous is not None and row.body_html == previous
+    matches_previous = row.body_html in previous
     hand_edited = not already_current and not matches_previous
 
     click.secho(f"Print template {code} ({row.name!r})", fg="cyan", bold=True)

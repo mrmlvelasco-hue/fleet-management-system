@@ -68,6 +68,18 @@
       margin: 0;
     }
 
+    /* The scanned Appendix A this agreement's wording was transcribed
+       from carries that label above its own title -- shown here the
+       same way, small and muted, so the printed page still reads as
+       the same document as the signed policy the client issued. */
+    .doc-eyebrow {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: #64748b;
+      margin: 0 0 2px;
+    }
+
     .top-row {
       display: flex;
       justify-content: space-between;
@@ -352,7 +364,7 @@
   </table>
 
   <div class="legal-text">
-    The Assignee must abide with the guidelines in the attached <strong>VEHICLE USE AGREEMENT</strong>.
+    The Assignee must abide with the guidelines in the attached <strong>VEHICLE USE AGREEMENT (Appendix A)</strong>.
     Also attached are photocopies of the Certificate of Registration
     <strong>[CR No. {{ latest_reg.cr_number if latest_reg and latest_reg.cr_number else (item.vehicle.cr_number or '—') }}]</strong>,
     Official Receipt of the current vehicle registration
@@ -405,6 +417,7 @@
      Administration without touching this file. #}
   <div class="page-break"></div>
   <div class="doc-header">
+    <div class="doc-eyebrow">APPENDIX A</div>
     <div class="doc-title">VEHICLE USE AGREEMENT</div>
   </div>
   <div class="oath-body">{{ oath_body|safe }}</div>

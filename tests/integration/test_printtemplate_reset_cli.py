@@ -17,7 +17,8 @@ from app.modules.system_admin.services.print_template_service import (
 CODE = "OATH_OF_UNDERTAKING"
 CURRENT_BODY = PRINT_TEMPLATE_DEFAULTS[CODE][2]
 CURRENT_NAME = PRINT_TEMPLATE_DEFAULTS[CODE][0]
-PREVIOUS_BODY = PRINT_TEMPLATE_PREVIOUS_DEFAULTS[CODE]
+# The most recent of possibly several prior bodies on record --
+PREVIOUS_BODY = PRINT_TEMPLATE_PREVIOUS_DEFAULTS[CODE][-1]
 
 
 @pytest.fixture()
@@ -87,3 +88,24 @@ def test_unknown_code_is_a_clean_error(app, db):
     result = _run(app, "NOT_A_REAL_CODE")
     assert result.exit_code != 0
     assert "not a known print template code" in result.output
+
+
+def test_a_row_still_on_the_original_generic_body_is_also_reset_safe(app, db):
+    """PRINT_TEMPLATE_PREVIOUS_DEFAULTS holds every past body, not just
+    the one immediately before the current default. A deployment that
+    never ran the first reset (still on the very first generic wording,
+    before Appendix A existed at all) must be just as resettable as one
+    on the intermediate Appendix A wording -- neither looks hand-edited.
+    """
+    oldest_body = PRINT_TEMPLATE_PREVIOUS_DEFAULTS[CODE][0]
+    assert oldest_body != PREVIOUS_BODY  # sanity: genuinely two different bodies
+    row = PrintTemplate(code=CODE, name="Oath of Undertaking",
+                        description="x", body_html=oldest_body,
+                        paper_size="A4")
+    db.session.add(row)
+    db.session.commit()
+
+    result = _run(app, CODE, "--commit")
+    assert "APPLIED" in result.output
+    assert "hand-edited" not in result.output
+    assert PrintTemplate.query.get(row.id).body_html == CURRENT_BODY

@@ -288,13 +288,16 @@ def test_default_oath_is_the_appendix_a_vehicle_use_agreement():
     assert "unleaded fuel with RON 91" not in body
 
 
-def test_default_oath_tokenises_the_company_but_nothing_it_cannot_fill():
-    """The form's own blanks stay blank.
+def test_default_oath_tokenises_company_and_licence_no_and_expiry():
+    """Two of the form's three licence blanks are now filled from the
+    driver record; the third stays a literal blank.
 
-    Appendix A leaves the licence details to be written in by hand at
-    signing. There is no token that resolves them, and an unknown token
-    renders literally -- `{LICENSE_NO}` printed on a signed form reads
-    as a system fault, so the blanks stay blanks.
+    Added 2026-12-05: Driver has license_number and license_expiry on
+    file, so those two no longer need to be written in by hand. There
+    is no "license issued on" date stored anywhere, so that one blank
+    is unchanged -- an unknown token renders literally (`{NOT_A_TOKEN}`
+    printed on a signed form reads as a system fault), so a genuinely
+    unfillable blank has to stay a plain underscore, not a token.
     """
     import re
     from app.modules.system_admin.services.print_template_service import (
@@ -302,9 +305,11 @@ def test_default_oath_tokenises_the_company_but_nothing_it_cannot_fill():
     body = PRINT_TEMPLATE_DEFAULTS["OATH_OF_UNDERTAKING"][2]
     used = set(re.findall(r"\{[A-Z_]+\}", body))
     known = {t for t, _ in PrintTemplateService.TOKENS}
-    assert used == {"{COMPANY_NAME}"}
+    assert used == {"{COMPANY_NAME}", "{LICENSE_NO}", "{LICENSE_EXPIRY}"}
     assert used <= known
-    assert "my license ID No. is ____________" in body
+    assert "issued on\n____________" in body
+    assert "my license ID No. is {LICENSE_NO}" in body
+    assert "expiry date on {LICENSE_EXPIRY}" in body
 
 
 def test_oath_renders_with_the_company_name_substituted(app, db, order):
@@ -332,3 +337,58 @@ def test_printout_is_titled_vehicle_use_agreement(app, client, db, order):
     ).get_data(as_text=True)
     assert "VEHICLE USE AGREEMENT" in html
     assert "OATH OF UNDERTAKING" not in html
+
+
+def test_oath_renders_the_assignees_licence_number_and_expiry(app, db, order):
+    """end-to-end: context_for() pulls license_number/license_expiry off
+    the order's driver and the default body substitutes them, the same
+    way every other master-data-backed token already works."""
+    from app.modules.master_data.driver.models import Driver
+    from app.modules.system_admin.services.print_template_service import (
+        PRINT_TEMPLATE_DEFAULTS, PrintTemplateService)
+    from datetime import date
+
+    driver = Driver.query.get(order.driver_id)
+    driver.license_number = "N01-23-456789"
+    driver.license_expiry = date(2029, 2, 14)
+    db.session.commit()
+
+    body = PRINT_TEMPLATE_DEFAULTS["OATH_OF_UNDERTAKING"][2]
+    out = PrintTemplateService().render(body, order=order)
+    assert "{LICENSE_NO}" not in out
+    assert "{LICENSE_EXPIRY}" not in out
+    assert "N01-23-456789" in out
+    assert "2029-02-14" in out
+    # The one blank no stored field can fill is still a blank, not a
+    # dash or a guess.
+    assert "issued on\n____________" in out
+
+
+def test_oath_falls_back_to_dash_when_driver_has_no_licence_on_file(app, db, order):
+    """A non-DRIVER assignee (EMPLOYEE/CONSULTANT/THIRD_PARTY_DELIVERY)
+    can legitimately have no licence on file. The printout must degrade
+    to a dash, never raise, never print the literal word "None"."""
+    from app.modules.system_admin.services.print_template_service import (
+        PRINT_TEMPLATE_DEFAULTS, PrintTemplateService)
+    body = PRINT_TEMPLATE_DEFAULTS["OATH_OF_UNDERTAKING"][2]
+    out = PrintTemplateService().render(body, order=order)
+    assert "None" not in out
+    assert "expiry date on —" in out
+    assert "license ID No. is —" in out
+
+
+def test_printout_shows_the_appendix_a_label_above_the_title(app, client, db,
+                                                              order):
+    """The scanned policy the client issued carries "Appendix A" above
+    its own title; the printed page should read as the same document,
+    not a retitled one with no trace of where it came from."""
+    _login(client)
+    html = client.get(
+        f"/transactions/maintenance-orders/{order.id}/print-vam"
+    ).get_data(as_text=True)
+    assert "APPENDIX A" in html
+    appendix_at = html.index("APPENDIX A")
+    title_at = html.index("VEHICLE USE AGREEMENT", appendix_at)
+    # The label reads directly above the title, not just somewhere on
+    # the page (e.g. buried in the page-1 reference sentence).
+    assert title_at - appendix_at < 200
