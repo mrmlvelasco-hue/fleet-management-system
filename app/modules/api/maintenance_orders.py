@@ -699,6 +699,80 @@ def get_maintenance_order(api_user, oid):
     return jsonify(data)
 
 
+@bp.route("/maintenance-orders/print-preview", methods=["POST"])
+@api_auth_required("maintenanceorder.create")
+def preview_maintenance_order_print(api_user):
+    """Print payload for an order that has not been saved yet.
+
+    Feeds the New Maintenance Order form's live print preview (the
+    Vehicle Assignment Memo and the other operational prints). It goes
+    through exactly the serialisers the saved order's detail and print
+    use -- _order_json, _vam_print_extras, company_letterhead and
+    _oath_body_for -- so the preview cannot show "COMPANY NAME" and
+    dashes for an engine number the printed memo then shows.
+
+    Read-only by construction: the order is a transient object that is
+    never added to the session, built inside no_autoflush, expunged if
+    anything pulled it in, and the session is rolled back before
+    returning. No row is written and no document number is consumed.
+    """
+    from datetime import date as _date
+    from app.extensions import db
+    from app.modules.master_data.driver.models import Driver
+    from app.modules.master_data.vehicle.models import Vehicle
+    from app.modules.transactions.maintenance_order.models import (
+        MaintenanceOrder, TransactionType)
+    from app.modules.api.company_letterhead import company_letterhead
+
+    body = request.get_json(silent=True) or {}
+
+    def _int(key):
+        try:
+            v = body.get(key)
+            return int(v) if v not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+
+    vehicle = db.session.get(Vehicle, _int("vehicle_id")) if _int("vehicle_id") else None
+    if vehicle is None:
+        return _not_found("Vehicle")
+    driver = db.session.get(Driver, _int("driver_id")) if _int("driver_id") else None
+    ttype = (db.session.get(TransactionType, _int("transaction_type_id"))
+             if _int("transaction_type_id") else None)
+    try:
+        sched = _date.fromisoformat(str(body.get("scheduled_date"))[:10])
+    except (TypeError, ValueError):
+        sched = None
+
+    with db.session.no_autoflush:
+        o = MaintenanceOrder()
+        o.order_category = body.get("order_category") or "OPERATIONAL"
+        o.status = "DRAFT"
+        o.vehicle_id = vehicle.id
+        o.vehicle = vehicle
+        o.driver_id = driver.id if driver else None
+        o.driver = driver
+        o.transaction_type_id = ttype.id if ttype else None
+        o.transaction_type = ttype
+        o.assignment_classification = body.get("assignment_classification") or None
+        o.description = body.get("description") or None
+        o.scheduled_date = sched
+        o.odometer_at_service = _int("odometer_at_service")
+        o.requested_by = getattr(api_user, "id", None)
+        o.requester = api_user if hasattr(api_user, "full_name") else None
+        try:
+            data = _order_json(o, detail=True)
+            data.update(_vam_print_extras(o))
+            data["company"] = company_letterhead()
+            data["oath_body"] = _oath_body_for(o)
+            data["approval_chain"] = []
+        finally:
+            if o in db.session:
+                db.session.expunge(o)
+            db.session.rollback()
+    return jsonify(data)
+
+
 @bp.route("/maintenance-orders", methods=["POST"])
 @api_auth_required("maintenanceorder.create")
 def create_maintenance_order(api_user):
