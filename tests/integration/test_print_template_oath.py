@@ -263,3 +263,56 @@ def test_printout_survives_a_vehicle_with_no_photos(app, client, db, order):
     resp = client.get(
         f"/transactions/maintenance-orders/{order.id}/print-vam")
     assert resp.status_code == 200
+
+
+# ── Appendix A: the client's own Vehicle Use Agreement ──────────────
+#
+# 2026-12-05: the client replaced the generic undertaking wording with
+# Appendix A of their EDL Group Vehicle Use Agreement, transcribed from
+# the signed policy. These lock the substance of that replacement --
+# not every clause (the fleet manager edits the stored row freely), but
+# the parts whose loss would go unnoticed and print a document the
+# assignee signs under the wrong terms.
+
+def test_default_oath_is_the_appendix_a_vehicle_use_agreement():
+    from app.modules.system_admin.services.print_template_service import (
+        PRINT_TEMPLATE_DEFAULTS)
+    body = PRINT_TEMPLATE_DEFAULTS["OATH_OF_UNDERTAKING"][2]
+    assert "I hereby acknowledge that I have been granted permission" in body
+    assert "Surrender of Company Property" in body
+    assert ("I fully understand and read the articles of this agreement"
+            in body)
+    # The superseded wording must be gone: printing both would be two
+    # sets of terms over one signature.
+    assert "I hereby agree to abide with the following company" not in body
+    assert "unleaded fuel with RON 91" not in body
+
+
+def test_default_oath_tokenises_the_company_but_nothing_it_cannot_fill():
+    """The form's own blanks stay blank.
+
+    Appendix A leaves the licence details to be written in by hand at
+    signing. There is no token that resolves them, and an unknown token
+    renders literally -- `{LICENSE_NO}` printed on a signed form reads
+    as a system fault, so the blanks stay blanks.
+    """
+    import re
+    from app.modules.system_admin.services.print_template_service import (
+        PRINT_TEMPLATE_DEFAULTS, PrintTemplateService)
+    body = PRINT_TEMPLATE_DEFAULTS["OATH_OF_UNDERTAKING"][2]
+    used = set(re.findall(r"\{[A-Z_]+\}", body))
+    known = {t for t, _ in PrintTemplateService.TOKENS}
+    assert used == {"{COMPANY_NAME}"}
+    assert used <= known
+    assert "my license ID No. is ____________" in body
+
+
+def test_oath_renders_with_the_company_name_substituted(app, db, order):
+    from app.modules.system_admin.services.print_template_service import (
+        PRINT_TEMPLATE_DEFAULTS, PrintTemplateService)
+    body = PRINT_TEMPLATE_DEFAULTS["OATH_OF_UNDERTAKING"][2]
+    out = PrintTemplateService().render(
+        body, context={"{COMPANY_NAME}": "Excellence Poultry & Co."})
+    assert "{COMPANY_NAME}" not in out
+    # Escaped, not raw: the value is data, the body is the markup.
+    assert "Excellence Poultry &amp; Co." in out
