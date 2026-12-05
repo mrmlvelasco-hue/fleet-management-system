@@ -2124,6 +2124,98 @@ def notifications_fix_dead_view_url_link(dry_run):
         click.echo("\nRe-run WITH --commit to actually write the changes.")
 
 
+printtemplate_cli = AppGroup(
+    "templates", help="Print Template maintenance (Oath of Undertaking / "
+    "Vehicle Use Agreement and similar).")
+
+
+@printtemplate_cli.command("reset")
+@click.argument("code")
+@click.option("--commit", is_flag=True, default=False,
+              help="Actually write. Omit for a dry-run preview.")
+@click.option("--force", is_flag=True, default=False,
+              help="Overwrite even if the stored body no longer matches "
+                   "the PREVIOUS built-in default -- i.e. someone has "
+                   "already hand-edited it in System Administration. "
+                   "Without this flag such a row is left alone, since "
+                   "overwriting an administrator's own wording without "
+                   "being asked is a worse failure than making them "
+                   "re-run this with --force.")
+@with_appcontext
+def printtemplate_reset(code, commit, force):
+    """Re-apply the CURRENT built-in body for CODE over an existing row.
+
+    _seed_print_templates() only INSERTS a missing row, by design --
+    re-seeding must never silently overwrite wording a fleet manager has
+    since edited. This command is the deliberate, explicit counterpart
+    for exactly that case: a code change replaced the built-in text (for
+    example OATH_OF_UNDERTAKING's body becoming the client's Appendix A
+    Vehicle Use Agreement) and an existing deployment's stored row needs
+    to be brought up to the new wording.
+
+    Defaults to a dry run; add --commit to write. Refuses a row whose
+    body_html no longer matches the OLD built-in default unless --force
+    is given, on the theory that a body that already differs from every
+    version this tool knows about was deliberately hand-edited, and
+    should not be clobbered by a routine "did you remember to reset it"
+    run.
+    """
+    from app.modules.system_admin.services.print_template_service import (
+        PRINT_TEMPLATE_DEFAULTS, PRINT_TEMPLATE_PREVIOUS_DEFAULTS,
+        PrintTemplateService)
+    from app.modules.system_admin.models import PrintTemplate
+
+    default = PRINT_TEMPLATE_DEFAULTS.get(code)
+    if default is None:
+        raise click.ClickException(
+            f"{code!r} is not a known print template code. Known codes: "
+            f"{', '.join(sorted(PRINT_TEMPLATE_DEFAULTS))}.")
+    name, desc, body, paper = default
+
+    row = PrintTemplate.query.filter_by(code=code).first()
+    if row is None:
+        click.secho(
+            f"No stored row for {code} yet -- nothing to reset. The next "
+            f"request that prints it will fall back to the built-in "
+            f"default directly; run `flask seed all` to create the row "
+            f"if you want it editable in System Administration.",
+            fg="yellow")
+        return
+
+    previous = PRINT_TEMPLATE_PREVIOUS_DEFAULTS.get(code)
+    already_current = row.body_html == body
+    matches_previous = previous is not None and row.body_html == previous
+    hand_edited = not already_current and not matches_previous
+
+    click.secho(f"Print template {code} ({row.name!r})", fg="cyan", bold=True)
+    if already_current:
+        click.echo("  Stored body already matches the current default. "
+                  "Nothing to do.")
+        return
+    if hand_edited and not force:
+        click.secho(
+            "  Stored body matches neither the current nor the previous "
+            "built-in default -- it looks hand-edited in System "
+            "Administration. Refusing to overwrite it.", fg="yellow")
+        click.echo("  Re-run with --force if you are sure you want to "
+                  "replace it anyway.")
+        return
+    if hand_edited and force:
+        click.secho("  --force given: overwriting a hand-edited body.",
+                    fg="yellow")
+
+    mode = "APPLIED" if commit else "DRY RUN (nothing written)"
+    click.echo(f"  {mode}: body_html -> the current built-in default "
+              f"({len(body)} chars, name -> {name!r})")
+    if commit:
+        svc = PrintTemplateService()
+        svc.update(row.id, body_html=body, name=name)
+        db.session.commit()
+        click.secho("  Done.", fg="green", bold=True)
+    else:
+        click.echo("\nRe-run with --commit to apply.")
+
+
 company_cli = AppGroup("company", help="Branch -> Company migration (3D).")
 
 
@@ -2187,6 +2279,7 @@ def company_reconcile():
 
 def register_cli(app):
     app.cli.add_command(company_cli)
+    app.cli.add_command(printtemplate_cli)
     app.cli.add_command(ocr_check_command)
     app.cli.add_command(attachments_cli)
     app.cli.add_command(email_cli)
