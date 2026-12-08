@@ -302,7 +302,9 @@ def tripticket_complete(tid):
             return_datetime=parse_form_datetime(
                 f.get("return_datetime"), "Return Date/Time", required=True))
         flash("Trip Ticket marked complete.", "success")
-    except (DateFormatError, RequiredFieldError) as e:
+    except (DateFormatError, RequiredFieldError, InvalidTripStateError) as e:
+        # InvalidTripStateError: not released yet, or Odometer In below
+        # Odometer Out (2026-12-08) -- a message, not a 500.
         flash(str(e), "danger")
     return redirect(url_for("transactions.tripticket_detail", tid=tid))
 

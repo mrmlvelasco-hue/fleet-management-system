@@ -151,3 +151,186 @@ def test_cancel_trip(db, env):
         odometer_out=1000, user=user)
     svc.cancel(tt.id, user=user)
     assert db.session.get(TripTicket, tt.id).status == "CANCELLED"
+
+
+# ── Release / complete / edit rules (UAT gap review G2 + SC-11, 2026-12-08) ─
+
+from app.modules.transactions.trip_ticket.service import InvalidTripStateError
+from app.modules.transactions.base_service import DocumentFieldError
+
+
+def _trip(env, **kw):
+    vehicle, driver, user = env
+    args = dict(vehicle_id=vehicle.id, driver_id=driver.id,
+                destination="Batangas", purpose="Delivery",
+                departure_datetime=datetime(2026, 7, 15, 8, 0),
+                odometer_out=1000, user=user)
+    args.update(kw)
+    return TripTicketService().create(**args)
+
+
+def _require_tt_approval():
+    from app.modules.document_config.models import DocumentType
+    DocumentType.query.filter_by(code="TT").first().requires_approval = True
+    _db.session.commit()
+
+
+def _set_driver_mode(value):
+    row = SystemParameter.query.filter_by(
+        code="REQUIRE_DRIVER_FROM_MASTER").first()
+    row.value = value
+    _db.session.commit()
+
+
+def test_release_refuses_a_never_submitted_trip_when_approval_is_required(
+        db, env):
+    vehicle, driver, _user = env
+    _require_tt_approval()
+    tt = _trip(env)
+    _add_active_atd(vehicle, driver)
+    with pytest.raises(InvalidTripStateError, match="(?i)approv"):
+        TripTicketService().release(tt.id)
+    assert _db.session.get(TripTicket, tt.id).status == "DRAFT"
+
+
+def test_release_still_works_without_submit_when_no_approval_is_required(
+        db, env):
+    vehicle, driver, _user = env
+    tt = _trip(env)
+    _add_active_atd(vehicle, driver)
+    TripTicketService().release(tt.id)
+    assert _db.session.get(TripTicket, tt.id).status == "RELEASED"
+
+
+def test_release_refuses_a_trip_that_is_not_a_draft(db, env):
+    vehicle, driver, user = env
+    tt = _trip(env)
+    _add_active_atd(vehicle, driver)
+    svc = TripTicketService()
+    svc.release(tt.id)
+    with pytest.raises(InvalidTripStateError):
+        svc.release(tt.id)
+    svc.complete(tt.id, odometer_in=1100,
+                 return_datetime=datetime(2026, 7, 15, 17, 0))
+    with pytest.raises(InvalidTripStateError):
+        svc.release(tt.id)
+    assert _db.session.get(TripTicket, tt.id).status == "COMPLETED"
+
+
+def test_typed_name_trip_can_be_released_without_an_atd(db, env):
+    """SC-11, client decision 2026-12-08: with REQUIRE_DRIVER_FROM_MASTER
+    = NO a trip whose driver is typed in must be releasable. There is no
+    master record, so there is no ATD to check against."""
+    _set_driver_mode("NO")
+    tt = _trip(env, driver_id=None, driver_name_manual="Pedro Typed")
+    TripTicketService().release(tt.id)
+    assert _db.session.get(TripTicket, tt.id).status == "RELEASED"
+
+
+def test_typed_name_trip_still_needs_its_approval(db, env):
+    _set_driver_mode("NO")
+    _require_tt_approval()
+    tt = _trip(env, driver_id=None, driver_name_manual="Pedro Typed")
+    with pytest.raises(InvalidTripStateError, match="(?i)approv"):
+        TripTicketService().release(tt.id)
+
+
+def test_master_driver_trip_still_needs_a_valid_atd(db, env):
+    _set_driver_mode("NO")
+    tt = _trip(env)               # master driver chosen, no ATD
+    with pytest.raises(InvalidTripStateError, match="ATD"):
+        TripTicketService().release(tt.id)
+
+
+def test_a_trip_with_no_driver_at_all_cannot_be_released(db, env):
+    _set_driver_mode("NO")
+    tt = _trip(env, driver_id=None, driver_name_manual=None)
+    with pytest.raises(InvalidTripStateError, match="driver"):
+        TripTicketService().release(tt.id)
+
+
+def test_complete_refuses_a_trip_that_was_never_released(db, env):
+    tt = _trip(env)
+    with pytest.raises(InvalidTripStateError, match="released"):
+        TripTicketService().complete(
+            tt.id, odometer_in=1100,
+            return_datetime=datetime(2026, 7, 15, 17, 0))
+    rec = _db.session.get(TripTicket, tt.id)
+    assert rec.status == "DRAFT" and rec.odometer_in is None
+
+
+def test_complete_refuses_an_odometer_in_below_odometer_out(db, env):
+    vehicle, driver, _user = env
+    tt = _trip(env)
+    _add_active_atd(vehicle, driver)
+    svc = TripTicketService()
+    svc.release(tt.id)
+    with pytest.raises(InvalidTripStateError, match="Odometer In"):
+        svc.complete(tt.id, odometer_in=999,
+                     return_datetime=datetime(2026, 7, 15, 17, 0))
+    rec = _db.session.get(TripTicket, tt.id)
+    assert rec.status == "RELEASED" and rec.odometer_in is None
+    svc.complete(tt.id, odometer_in=1000,          # zero-distance is fine
+                 return_datetime=datetime(2026, 7, 15, 17, 0))
+    assert _db.session.get(TripTicket, tt.id).status == "COMPLETED"
+
+
+def test_released_trip_cannot_switch_to_a_vehicle_without_an_atd(db, env):
+    vehicle, driver, _user = env
+    other = VehicleService().create(
+        vehicle_type_id=vehicle.vehicle_type_id, brand="Isuzu",
+        model="NLR", year=2024, branch_id=vehicle.branch_id,
+        conduction_number="TT-999")
+    tt = _trip(env)
+    _add_active_atd(vehicle, driver)
+    svc = TripTicketService()
+    svc.release(tt.id)
+    with pytest.raises(DocumentFieldError) as exc:
+        svc.update(tt.id, vehicle_id=other.id)
+    assert exc.value.field == "vehicle_id"
+    _db.session.expire_all()
+    assert _db.session.get(TripTicket, tt.id).vehicle_id == vehicle.id
+
+
+def test_released_trip_cannot_switch_to_a_driver_without_an_atd(db, env):
+    vehicle, driver, _user = env
+    other = DriverService().create(
+        employee_number="EMP-TT2", first_name="Ben", last_name="Reyes",
+        license_number="LIC-TT2", license_expiry=date(2030, 1, 1),
+        license_type="PROFESSIONAL", branch_id=vehicle.branch_id,
+        photo_file=tiny_jpeg_file())
+    tt = _trip(env)
+    _add_active_atd(vehicle, driver)
+    svc = TripTicketService()
+    svc.release(tt.id)
+    with pytest.raises(DocumentFieldError) as exc:
+        svc.update(tt.id, driver_id=other.id)
+    assert exc.value.field == "driver_id"
+
+
+def test_released_trip_can_switch_to_a_pair_that_has_an_atd(db, env):
+    vehicle, driver, _user = env
+    other = VehicleService().create(
+        vehicle_type_id=vehicle.vehicle_type_id, brand="Isuzu",
+        model="NLR", year=2024, branch_id=vehicle.branch_id,
+        conduction_number="TT-998")
+    tt = _trip(env)
+    _add_active_atd(vehicle, driver)
+    _add_active_atd(other, driver)
+    svc = TripTicketService()
+    svc.release(tt.id)
+    svc.update(tt.id, vehicle_id=other.id)
+    _db.session.expire_all()
+    assert _db.session.get(TripTicket, tt.id).vehicle_id == other.id
+
+
+def test_draft_trip_vehicle_change_is_not_atd_checked_until_release(db, env):
+    vehicle, _driver, _user = env
+    other = VehicleService().create(
+        vehicle_type_id=vehicle.vehicle_type_id, brand="Isuzu",
+        model="NLR", year=2024, branch_id=vehicle.branch_id,
+        conduction_number="TT-997")
+    tt = _trip(env)
+    TripTicketService().update(tt.id, vehicle_id=other.id)
+    _db.session.expire_all()
+    assert _db.session.get(TripTicket, tt.id).vehicle_id == other.id

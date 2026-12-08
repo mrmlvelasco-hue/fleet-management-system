@@ -297,6 +297,11 @@ def test_complete_records_the_return_and_advances_the_odometer(db, client,
     _set_param(db, "REQUIRE_DRIVER_FROM_MASTER", "NO")
     _status, trip = _post(client, "/api/v1/trip-tickets", _token(client),
                           _payload(tt_env, driver_name_manual="X"))
+    # Only a released trip can be completed (2026-12-08). A typed-in
+    # driver is released on its approval alone (SC-11).
+    rel_status, rel = _post(
+        client, f"/api/v1/trip-tickets/{trip['id']}/release", _token(client))
+    assert rel_status == 200, rel
     status, body = _post(
         client, f"/api/v1/trip-tickets/{trip['id']}/complete", _token(client),
         {"odometer_in": 5400,
@@ -313,12 +318,20 @@ def test_complete_records_the_return_and_advances_the_odometer(db, client,
 def test_complete_never_winds_the_vehicle_odometer_backwards(db, client,
                                                              tt_env):
     _set_param(db, "REQUIRE_DRIVER_FROM_MASTER", "NO")
+    # The trip's own reading is stale (50) while Vehicle Master is
+    # already at 5000: the trip may complete at 100 (not below its own
+    # Odometer Out) but must not wind the vehicle back to 100.
     _status, trip = _post(client, "/api/v1/trip-tickets", _token(client),
-                          _payload(tt_env, driver_name_manual="X"))
-    _post(client, f"/api/v1/trip-tickets/{trip['id']}/complete", _token(client),
+                          _payload(tt_env, driver_name_manual="X",
+                                   odometer_out=50))
+    _post(client, f"/api/v1/trip-tickets/{trip['id']}/release", _token(client))
+    done_status, done = _post(
+          client, f"/api/v1/trip-tickets/{trip['id']}/complete", _token(client),
           {"odometer_in": 100,
            "return_datetime": datetime.now().replace(microsecond=0).isoformat()})
 
+    assert done_status == 200, done
+    assert done["status"] == "COMPLETED"
     from app.modules.master_data.vehicle.models import Vehicle
     fresh = Vehicle.query.filter_by(id=tt_env["vehicle"].id).first()
     assert fresh.current_odometer == 5000
@@ -622,3 +635,24 @@ def test_display_status_shows_approved_not_draft_before_release(
         client, f"/api/v1/trip-tickets/{tid}", req_token)
     assert detail["status"] == "DRAFT"
     assert detail["display_status"] == "Approved"
+
+
+def test_complete_refuses_an_unreleased_trip_with_409(db, client, tt_env):
+    _set_param(db, "REQUIRE_DRIVER_FROM_MASTER", "NO")
+    _status, trip = _post(client, "/api/v1/trip-tickets", _token(client),
+                          _payload(tt_env, driver_name_manual="X"))
+    status, body = _post(
+        client, f"/api/v1/trip-tickets/{trip['id']}/complete", _token(client),
+        {"odometer_in": 5400,
+         "return_datetime": datetime.now().replace(microsecond=0).isoformat()})
+    assert status == 409, body
+
+
+def test_typed_name_trip_releases_through_the_api(db, client, tt_env):
+    _set_param(db, "REQUIRE_DRIVER_FROM_MASTER", "NO")
+    _status, trip = _post(client, "/api/v1/trip-tickets", _token(client),
+                          _payload(tt_env, driver_name_manual="Typed Driver"))
+    status, body = _post(
+        client, f"/api/v1/trip-tickets/{trip['id']}/release", _token(client))
+    assert status == 200, body
+    assert body["status"] == "RELEASED"

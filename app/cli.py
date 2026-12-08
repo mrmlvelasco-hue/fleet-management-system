@@ -1073,6 +1073,15 @@ def _seed_notification_rules() -> None:
         ("pm_due_soon", "IN_APP", "ROLE", "Fleet Officer"),
         ("pm_overdue", "IN_APP", "ROLE", "Fleet Officer"),
 
+        # Registration expiry reminders (KI-18 / BRD SC-04, 2026-12-08).
+        # The daily registration task has always dispatched these two
+        # events, but nothing was seeded for them, so reminders reached
+        # nobody. Fleet Officers, like PMS -- on BOTH channels because the
+        # BRD asks for an in-app AND an email reminder. Admins can change
+        # either under System Administration -> Notification Rules.
+        ("registration_due_soon", "BOTH", "ROLE", "Fleet Officer"),
+        ("registration_overdue", "BOTH", "ROLE", "Fleet Officer"),
+
         # Accident & Incident Management (optional module): a new report
         # goes to the Fleet Officers; every status change goes back to
         # whoever reported it. Seeded whether or not the module is

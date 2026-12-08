@@ -174,3 +174,56 @@ def test_motorcycle_only_authorizes_motorcycles_and_requires_live_approval(db, e
     ATDService().activate(atd.id)
     assert ATDService.authorizes_vehicle(atd, motorcycle)
     assert not ATDService.authorizes_vehicle(atd, vehicle)
+
+
+# ── Edit keeps the authorization-scope rules (UAT gap G1, 2026-12-08) ───────
+# ATDService once defined _validate_edit twice; the second definition
+# silently replaced the first, so the scope rules that create() enforces
+# never ran on an edit.
+
+def _draft_specific(env):
+    vehicle, driver, requester, _approver = env
+    return ATDService().create(
+        vehicle_id=vehicle.id, driver_id=driver.id, purpose="Client visit",
+        valid_from=date(2026, 7, 15), valid_to=date(2026, 7, 31),
+        user=requester)
+
+
+def test_edit_to_motorcycle_only_with_a_vehicle_still_linked_is_rejected(
+        db, env):
+    from app.modules.transactions.base_service import DocumentFieldError
+    atd = _draft_specific(env)
+    with pytest.raises(DocumentFieldError) as exc:
+        ATDService().update(atd.id, authorization_type="MOTORCYCLE_ONLY")
+    assert exc.value.field == "authorization_type"
+    db.session.expire_all()
+    assert db.session.get(AuthorityToDrive, atd.id).authorization_type \
+        == "SPECIFIC_VEHICLE"
+
+
+def test_edit_removing_the_vehicle_from_a_specific_authority_is_rejected(
+        db, env):
+    from app.modules.transactions.base_service import DocumentFieldError
+    atd = _draft_specific(env)
+    with pytest.raises(DocumentFieldError):
+        ATDService().update(atd.id, vehicle_id=None)
+
+
+def test_a_valid_scope_change_on_edit_is_accepted(db, env):
+    atd = _draft_specific(env)
+    ATDService().update(atd.id, authorization_type="MOTORCYCLE_ONLY",
+                        vehicle_id=None)
+    db.session.expire_all()
+    rec = db.session.get(AuthorityToDrive, atd.id)
+    assert rec.authorization_type == "MOTORCYCLE_ONLY"
+    assert rec.vehicle_id is None
+    assert rec.odometer_out is None
+
+
+def test_edit_still_checks_dates_and_purpose(db, env):
+    from app.modules.transactions.base_service import DocumentFieldError
+    atd = _draft_specific(env)
+    with pytest.raises(DocumentFieldError):
+        ATDService().update(atd.id, valid_to=date(2026, 7, 1))
+    with pytest.raises(DocumentFieldError):
+        ATDService().update(atd.id, purpose="  ")

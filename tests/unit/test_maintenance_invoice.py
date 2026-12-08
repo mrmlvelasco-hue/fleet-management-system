@@ -221,3 +221,41 @@ def test_a_completed_order_refuses_new_invoice_lines(db, env):
         MaintenanceInvoiceService().add_line(
             inv.id, part_description="Late part", expense_category="PARTS",
             charged_to="COMPANY", quantity=1, unit_cost=100)
+
+
+# ── remove_line keeps the same lock as add_line / update_line ──────────────
+# UAT gap review G3 (2026-12-08): a line could still be deleted from an
+# invoice whose maintenance order was COMPLETED or CANCELLED, changing a
+# closed order's cost after the fact.
+
+def _invoice_with_two_lines(env, number):
+    branch, vehicle, vendor, order = env
+    svc = MaintenanceInvoiceService()
+    inv = svc.create(
+        maintenance_order_id=order.id, vendor_id=vendor.id,
+        invoice_number=number, invoice_date=date.today(),
+        vat_type="NON_VAT", vat_percentage=0, user=None)
+    first = svc.add_line(inv.id, part_description="A", uom="PC", quantity=1,
+                         unit_cost=500, discount=0, expense_category="PARTS",
+                         charged_to="COMPANY")
+    svc.add_line(inv.id, part_description="B", uom="PC", quantity=1,
+                 unit_cost=300, discount=0, expense_category="PARTS",
+                 charged_to="COMPANY")
+    return inv, first
+
+
+@pytest.mark.parametrize("closed", ["COMPLETED", "CANCELLED"])
+def test_a_closed_order_refuses_removing_an_invoice_line(db, env, closed):
+    from app.extensions import db as _db
+    from app.modules.transactions.maintenance_invoice.service import (
+        InvoiceLockedError)
+    _branch, _vehicle, _vendor, order = env
+    inv, first = _invoice_with_two_lines(env, f"INV-RM-{closed}")
+    order.status = closed
+    _db.session.commit()
+    with pytest.raises(InvoiceLockedError):
+        MaintenanceInvoiceService().remove_line(first.id)
+    inv = MaintenanceInvoiceService().get_by_id(inv.id)
+    assert len(inv.line_items) == 2
+    assert float(inv.total_invoice_amount) == 800.0
+

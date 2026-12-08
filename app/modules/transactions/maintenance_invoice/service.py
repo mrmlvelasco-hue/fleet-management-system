@@ -250,10 +250,20 @@ class MaintenanceInvoiceService(BaseTransactionService):
         if not line:
             return
         invoice = line.invoice
-        if invoice.status in ("APPROVED", "COMPLETED"):
+        # Same lock as add_line / update_line. This method once checked
+        # only the invoice's own status, so a line could be deleted from
+        # an invoice of a COMPLETED or CANCELLED order -- changing a
+        # closed order's cost (UAT gap review G3, 2026-12-08).
+        if (invoice.status in ("APPROVED", "COMPLETED")
+                or getattr(invoice, "locked", False)):
             raise InvoiceLockedError(
                 "This invoice is approved and locked. Reopen it first "
                 "before removing line items.")
+        mo = getattr(invoice, "maintenance_order", None)
+        if mo is not None and mo.status in ("COMPLETED", "CANCELLED"):
+            raise InvoiceLockedError(
+                "This maintenance order is completed and can no longer "
+                "be edited, including its invoices and attachments.")
         db.session.delete(line)
         db.session.commit()
         self._recalculate_summary(invoice)

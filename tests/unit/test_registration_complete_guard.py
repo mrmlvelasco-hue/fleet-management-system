@@ -10,7 +10,7 @@ approval: recording the OR/CR is the LAST step, after someone has
 authorised the spend.
 
 The rule follows the Document Type, not a hardcoded status list, per
-"no values shall be hardcoded" -- if VEHICLEREGISTRATION is configured
+"no values shall be hardcoded" -- if VR is configured
 as not requiring approval, completing a draft directly is legitimate and
 must keep working. Tire transactions already model this correctly; this
 module did not.
@@ -68,9 +68,15 @@ def env(app):
 
 
 def _doc_type(requires_approval):
-    dt = DocumentType.query.filter_by(code="VEHICLEREGISTRATION").first()
+    # "VR" -- the code the module numbers and submits under, and the one
+    # System Administration actually configures. These tests used to set
+    # up "VEHICLEREGISTRATION", which nothing else in the system creates;
+    # they passed while the live lookup (also "VEHICLEREGISTRATION")
+    # never found the real "VR" type, so an unapproved draft could be
+    # completed (KI-03, the same mistake as KI-04 below).
+    dt = DocumentType.query.filter_by(code="VR").first()
     if dt is None:
-        dt = DocumentType(code="VEHICLEREGISTRATION",
+        dt = DocumentType(code="VR",
                           name="Vehicle Registration",
                           requires_approval=requires_approval)
         db.session.add(dt)
@@ -129,13 +135,30 @@ def test_the_refusal_explains_what_to_do(app, env):
         assert "approv" in str(e).lower()
 
 
+def _approval(reg, status):
+    """Stand in for the Approval Engine. The registration's OWN stored
+    status stays DRAFT through approval -- "Approved" is resolved for
+    display from the approval instance -- so the instance is what the
+    completion gate must read."""
+    from app.core.approval.models import ApprovalInstance
+    dt = DocumentType.query.filter_by(code="VR").first()
+    inst = ApprovalInstance(document_type_id=dt.id,
+                            reference_table="vehicle_registrations",
+                            reference_id=reg.id, status=status)
+    db.session.add(inst)
+    db.session.flush()
+    if hasattr(reg, "approval_instance_id"):
+        reg.approval_instance_id = inst.id
+    db.session.commit()
+    return inst
+
+
 def test_completion_works_once_approved(app, env):
     v, u = env
     _doc_type(True)
     reg = _draft(v, u)
-    # Stand in for the engine having approved it.
-    reg.status = "APPROVED"
-    db.session.commit()
+    _approval(reg, "APPROVED")
+    assert reg.status == "DRAFT"        # stored status is not changed
     _attach_or_cr_scans(reg)
 
     VehicleRegistrationService().complete(reg.id, or_number="OR-3",
@@ -184,6 +207,45 @@ def test_completing_twice_is_refused(app, env):
     with pytest.raises(RegistrationNotApprovedError):
         VehicleRegistrationService().complete(reg.id, or_number="OR-7",
                                               cr_number="CR-7")
+
+
+def test_a_pending_approval_still_blocks_completion(app, env):
+    v, u = env
+    _doc_type(True)
+    reg = _draft(v, u)
+    _approval(reg, "PENDING")
+    _attach_or_cr_scans(reg)
+    with pytest.raises(RegistrationNotApprovedError):
+        VehicleRegistrationService().complete(reg.id, or_number="OR-8",
+                                              cr_number="CR-8")
+
+
+def test_a_rejected_registration_cannot_be_completed(app, env):
+    v, u = env
+    _doc_type(True)
+    reg = _draft(v, u)
+    _approval(reg, "REJECTED")
+    _attach_or_cr_scans(reg)
+    with pytest.raises(RegistrationNotApprovedError):
+        VehicleRegistrationService().complete(reg.id, or_number="OR-9",
+                                              cr_number="CR-9")
+
+
+def test_completion_api_refuses_an_unapproved_draft(app, env, client):
+    """End to end, through the route the React screen calls."""
+    v, u = env
+    _doc_type(True)
+    reg = _draft(v, u)
+    _attach_or_cr_scans(reg)
+    tok = json.loads(client.post(
+        "/api/v1/auth/token",
+        json={"username": "admin", "password": "secret123"}).get_data(
+            as_text=True))["access_token"]
+    r = client.post(f"/api/v1/vehicle-registrations/{reg.id}/complete",
+                    json={"or_number": "OR-10", "cr_number": "CR-10"},
+                    headers={"Authorization": f"Bearer {tok}"})
+    assert r.status_code in (400, 409), r.get_data(as_text=True)
+    assert db.session.get(VehicleRegistration, reg.id).status == "DRAFT"
 
 
 # ── the same bypass in Vehicle Movement ──────────────────────────────

@@ -123,21 +123,6 @@ class ATDService(BaseTransactionService):
             raise ATDValidationError(
                 "Motorcycle Only authorization cannot be linked to a vehicle or type.")
 
-    def _validate_edit(self, record, fields):
-        super()._validate_edit(record, fields)
-        from app.modules.transactions.base_service import DocumentFieldError
-        merged = {"authorization_type": fields.get(
-                      "authorization_type", record.authorization_type or SPECIFIC_VEHICLE),
-                  "vehicle_id": fields.get("vehicle_id", record.vehicle_id),
-                  "vehicle_type_id": fields.get("vehicle_type_id", record.vehicle_type_id),
-                  "vehicle_category": fields.get("vehicle_category", record.vehicle_category)}
-        try:
-            self._validate_scope(**merged)
-        except ATDValidationError as exc:
-            raise DocumentFieldError(str(exc), "authorization_type") from exc
-        if merged["authorization_type"] != SPECIFIC_VEHICLE and "odometer_out" not in fields:
-            record.odometer_out = None
-
     @staticmethod
     def authorizes_vehicle(atd, vehicle, on_date=None):
         from datetime import date
@@ -239,11 +224,21 @@ class ATDService(BaseTransactionService):
         return len(lapsed)
 
     def _validate_edit(self, record, fields):
-        """The checks ATD's own PATCH endpoint used to make, here so they
-        hold for every caller."""
+        """Every rule create() enforces, applied to the record as it will
+        stand after the edit, so the edit form cannot produce an ATD the
+        New form would have refused.
+
+        There used to be TWO definitions of this method in this class.
+        The later one (dates and purpose) silently replaced the earlier
+        one (authorization scope), so an edit could turn a
+        Specific-Vehicle ATD into Motorcycle Only while its vehicle
+        stayed linked, or drop the vehicle from a Specific-Vehicle ATD
+        (UAT gap review G1, 2026-12-08). Both halves now live here.
+        """
+        super()._validate_edit(record, fields)
+        from app.modules.transactions.base_service import DocumentFieldError
         if fields.get("vehicle_category"):
             fields["vehicle_category"] = fields["vehicle_category"].strip().upper()
-        from app.modules.transactions.base_service import DocumentFieldError
         if "purpose" in fields and not (fields["purpose"] or "").strip():
             raise DocumentFieldError("purpose is required.", "purpose")
         start = fields.get("valid_from", record.valid_from)
@@ -251,6 +246,21 @@ class ATDService(BaseTransactionService):
         if start and end and end < start:
             raise DocumentFieldError(
                 "valid_to must be on or after valid_from.", "valid_to")
+        merged = {"authorization_type": fields.get(
+                      "authorization_type",
+                      record.authorization_type or SPECIFIC_VEHICLE),
+                  "vehicle_id": fields.get("vehicle_id", record.vehicle_id),
+                  "vehicle_type_id": fields.get("vehicle_type_id",
+                                                record.vehicle_type_id),
+                  "vehicle_category": fields.get("vehicle_category",
+                                                 record.vehicle_category)}
+        try:
+            self._validate_scope(**merged)
+        except ATDValidationError as exc:
+            raise DocumentFieldError(str(exc), "authorization_type") from exc
+        if (merged["authorization_type"] != SPECIFIC_VEHICLE
+                and "odometer_out" not in fields):
+            record.odometer_out = None
 
     def record_odometer_in(self, atd_id: int, odometer_in: int):
         """The gate guard's return checkpoint — recorded separately from

@@ -288,17 +288,24 @@ class VehicleRegistrationService(BaseTransactionService):
         return item
 
     def _requires_approval(self) -> bool:
-        """Whether the VEHICLEREGISTRATION document type needs approval.
+        """Whether the Vehicle Registration document type needs approval.
 
         Read from Document Type rather than hardcoded, per "no values
         shall be hardcoded". A client who configures registration as
         needing no approval must still be able to complete a draft
         directly -- which is exactly how tire transactions already
         behave.
+
+        Must look up the SAME code create()/submit() use
+        (self.document_type_code, "VR"). It used to look up
+        "VEHICLEREGISTRATION", which nothing in the system creates, so
+        this always answered False and an unapproved draft could be
+        completed (KI-03; the same mistake KI-04 fixed in Vehicle
+        Movement).
         """
         from app.modules.document_config.models import DocumentType
         dt = DocumentType.query.filter_by(
-            code="VEHICLEREGISTRATION").first()
+            code=self.document_type_code).first()
         return bool(dt and dt.requires_approval)
 
     #: Lookup codes (ATTACHMENT_DOC_TYPE) identifying the OR and CR scans
@@ -330,7 +337,14 @@ class VehicleRegistrationService(BaseTransactionService):
             raise RegistrationNotApprovedError(
                 f"This registration is already {reg.status.lower()} and "
                 f"cannot be completed again.")
-        if self._requires_approval() and reg.status != "APPROVED":
+        # The approval is read from the approval instance, not from
+        # reg.status: a registration's stored status stays DRAFT through
+        # approval ("Approved" is resolved for display from the
+        # instance), so comparing reg.status with "APPROVED" would refuse
+        # every approved registration once the lookup above is right.
+        instance = self._latest_instance(reg)
+        if self._requires_approval() and (
+                instance is None or instance.status != "APPROVED"):
             raise RegistrationNotApprovedError(
                 "This registration has not been approved yet. Enter the "
                 "estimated cost, submit it for approval, and record the "
