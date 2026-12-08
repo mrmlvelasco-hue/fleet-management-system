@@ -254,7 +254,12 @@ class DriverService:
             return obj
         from app.modules.user_management.org_scope_service import (
             UserOrgScopeService)
-        if UserOrgScopeService().covers(user.id, branch_id=obj.branch_id):
+        # The Company as well as the Branch (2026-12-09) -- see
+        # VehicleService.get_visible.
+        from app.core.company_resolution import effective_company_id
+        if UserOrgScopeService().covers(
+                user.id, branch_id=obj.branch_id,
+                company_id=effective_company_id(obj)):
             return obj
         return None
 

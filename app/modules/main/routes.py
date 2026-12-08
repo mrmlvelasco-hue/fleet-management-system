@@ -262,11 +262,14 @@ def _compute_due_widgets(user):
             PMDueCalculationService)
         from app.modules.user_management.org_scope_service import (
             UserOrgScopeService)
+        from app.core.company_resolution import effective_company_id
         scope_svc = UserOrgScopeService()
         can_create_mo = user.has_permission("maintenanceorder.create")
         for d in PMDueCalculationService().get_all_due_vehicles():
             vehicle = d["vehicle"]
-            if not scope_svc.covers(user.id, branch_id=vehicle.branch_id):
+            if not scope_svc.covers(
+                    user.id, branch_id=vehicle.branch_id,
+                    company_id=effective_company_id(vehicle)):
                 continue
             if can_create_mo:
                 # Link straight into a ready-to-submit Maintenance Order
@@ -301,11 +304,14 @@ def _compute_due_widgets(user):
             RegistrationDueCalculationService)
         from app.modules.user_management.org_scope_service import (
             UserOrgScopeService)
+        from app.core.company_resolution import effective_company_id
         scope_svc = UserOrgScopeService()
         can_create_vr = user.has_permission("vehicleregistration.create")
         for d in RegistrationDueCalculationService().get_all_due_vehicles():
             vehicle = d["vehicle"]
-            if not scope_svc.covers(user.id, branch_id=vehicle.branch_id):
+            if not scope_svc.covers(
+                    user.id, branch_id=vehicle.branch_id,
+                    company_id=effective_company_id(vehicle)):
                 continue
             if can_create_vr:
                 # Same pre-fill pattern as Maintenance's due-vehicles link
@@ -413,14 +419,10 @@ def dashboard_cost_trend_grouped():
     from app.extensions import db
     from app.modules.master_data.org.models import OrgCompany
 
-    cq = OrgCompany.query.filter_by(is_active=True)
-    if current_user is not None and current_user.branch_id is not None:
-        branch = db.session.get(Branch, current_user.branch_id)
-        own = getattr(branch, "company_id", None)
-        cq = cq.filter(OrgCompany.id == own) if own else cq.filter(db.false())
-    from app.core.company_resolution import company_options
-    payload["companies"] = company_options(
-        cq.order_by(OrgCompany.short_name).all())
+    from app.modules.user_management.org_scope_service import (
+        UserOrgScopeService)
+    payload["companies"] = UserOrgScopeService().allowed_company_options(
+        current_user)
     return jsonify(payload)
 
 

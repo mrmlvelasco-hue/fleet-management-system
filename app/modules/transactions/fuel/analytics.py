@@ -29,34 +29,10 @@ from app.extensions import db
 from app.core.request_cache import request_cached
 
 
-class FuelScope(list):
-    """What a restricted user may see of fuel: the branch ids (the list
-    itself, so a caller written for the old list keeps working) plus the
-    Company rows their scope reaches (`company_ids`).
-
-    Company-level access, client decision 2026-12-08 (UAT gap review G4):
-    fuel used to be scoped by Branch alone, so a user holding only a
-    Company / Region / Area scope saw no fuel at all, and a branch-scoped
-    user missed every vehicle filed under their Company with no Branch.
-    Use vehicle_clause() / covers_vehicle() rather than the bare list.
-    """
-
-    def __init__(self, branch_ids=(), company_ids=()):
-        super().__init__(branch_ids)
-        self.company_ids = set(company_ids)
-
-    def vehicle_clause(self):
-        from app.modules.master_data.vehicle.models import Vehicle
-        from app.modules.user_management.org_scope_service import (
-            _vehicle_reach_clause)
-        return _vehicle_reach_clause(Vehicle, list(self), self.company_ids)
-
-    def covers_vehicle(self, vehicle) -> bool:
-        if vehicle is None:
-            return False
-        from app.core.company_resolution import effective_company_id
-        return (vehicle.branch_id in self
-                or effective_company_id(vehicle) in self.company_ids)
+# One class for every "records reached through a vehicle" boundary --
+# fuel and the dashboard (2026-12-09). Kept importable under its old name.
+from app.modules.user_management.org_scope_service import (  # noqa: E402
+    VehicleScope as FuelScope)
 
 
 def fuel_vehicle_clause(scope):

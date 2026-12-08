@@ -64,34 +64,49 @@ class DashboardAnalyticsService:
         if user is None:
             return None
         from app.modules.user_management.org_scope_service import (
-            UserOrgScopeService)
-        from app.modules.master_data.org.models import Branch
+            UserOrgScopeService, VehicleScope)
 
-        scopes = UserOrgScopeService().list_for_user(user.id)
-        if not scopes:
-            return None  # no scope assigned yet -- unrestricted (matches covers())
-        if any(s.scope_type in ("GLOBAL", "COMPANY") for s in scopes):
+        # 2026-12-09: Company access, not Branch alone. A VehicleScope is
+        # still a list of branch ids (so Branch.id.in_(visible) keeps
+        # working for the branch drill-down) that also carries the
+        # Company rows -- filter vehicles with _vehicle_filter(), which
+        # covers both. Before, a Company / Region / Area scope "failed
+        # open" here and the dashboard showed every company.
+        svc = UserOrgScopeService()
+        company_ids = svc.allowed_company_ids(user.id)
+        if company_ids is None:
             return None
-        branch_ids = {s.branch_id for s in scopes
-                     if s.scope_type == "BRANCH" and s.branch_id is not None}
-        if not branch_ids:
-            return None  # no recognised scope rows -- fail open, not closed
-        return list(branch_ids)
+        return VehicleScope(svc.allowed_branch_ids(user.id) or [],
+                            company_ids)
 
     def _scoped_branch_ids(self, user, branch_id=None):
-        """The user's visible branches, optionally narrowed to one.
+        """The user's visible scope, optionally narrowed to one branch.
 
         `branch_id` may only ever NARROW the org scope, never widen it:
-        a branch the user cannot see intersects to an empty list, which
-        filters everything out. Passing a branch id can therefore never
-        be used to read another branch's figures.
+        a branch the user cannot see narrows to an empty scope, which
+        filters everything out.
         """
+        from app.modules.user_management.org_scope_service import (
+            VehicleScope)
         visible = self._visible_branch_ids(user)
         if branch_id is None:
             return visible
         if visible is None:          # unrestricted user
-            return [branch_id]
-        return [b for b in visible if b == branch_id]
+            return VehicleScope([branch_id])
+        from app.modules.master_data.org.models import Branch
+        branch = db.session.get(Branch, branch_id)
+        inside = branch_id in visible or (
+            branch is not None and branch.company_id in visible.company_ids)
+        return VehicleScope([branch_id]) if inside else VehicleScope()
+
+    @staticmethod
+    def _vehicle_filter(scope):
+        """SQL on Vehicle for a dashboard scope (branch ids + Company
+        rows), or a plain branch-id list from an older caller."""
+        from app.modules.master_data.vehicle.models import Vehicle
+        if hasattr(scope, "vehicle_clause"):
+            return scope.vehicle_clause()
+        return Vehicle.branch_id.in_(list(scope))
 
     @request_cached("chart_fleet_by_status")
     def fleet_by_status(self, user=None, branch_id=None,
@@ -102,7 +117,7 @@ class DashboardAnalyticsService:
             .group_by(Vehicle.status))
         branch_ids = self._scoped_branch_ids(user, branch_id)
         if branch_ids is not None:
-            q = q.filter(Vehicle.branch_id.in_(branch_ids))
+            q = q.filter(self._vehicle_filter(branch_ids))
         if company_id:
             # Stage 3C: narrow by EFFECTIVE Company, the same shared
             # predicate the KPI counts use, so the chart and the tile
@@ -132,7 +147,7 @@ class DashboardAnalyticsService:
             .order_by(func.count(Vehicle.id).desc()))
         branch_ids = self._visible_branch_ids(user)
         if branch_ids is not None:
-            q = q.filter(Vehicle.branch_id.in_(branch_ids))
+            q = q.filter(self._vehicle_filter(branch_ids))
         rows = q.all()
         return {
             "labels": [r[0] for r in rows],
@@ -173,7 +188,7 @@ class DashboardAnalyticsService:
         if branch_ids is not None:
             from app.modules.master_data.vehicle.models import Vehicle
             q = (q.join(Vehicle, Vehicle.id == MaintenanceOrder.vehicle_id)
-                .filter(Vehicle.branch_id.in_(branch_ids)))
+                .filter(self._vehicle_filter(branch_ids)))
         totals = {(int(yr), int(mo)): float(total) for yr, mo, total in q.all()}
 
         labels = [date(yr, mo, 1).strftime("%b %Y") for yr, mo in month_keys]
@@ -291,7 +306,7 @@ class DashboardAnalyticsService:
 
         visible = self._visible_branch_ids(user)
         if visible is not None:
-            q = q.filter(Vehicle.branch_id.in_(visible))
+            q = q.filter(self._vehicle_filter(visible))
 
         q = q.group_by(*select_cols,
                       extract("year", MaintenanceOrder.completed_date),
@@ -395,7 +410,7 @@ class DashboardAnalyticsService:
             Vehicle.is_active.is_(True), Vehicle.status != "DISPOSED")
         branch_ids = self._scoped_branch_ids(user, branch_id)
         if branch_ids is not None:
-            q = q.filter(Vehicle.branch_id.in_(branch_ids))
+            q = q.filter(self._vehicle_filter(branch_ids))
         if company_id:
             # Same reasoning as registration_status: the due list above
             # and this total must be scoped to the same set, or a
@@ -473,7 +488,7 @@ class DashboardAnalyticsService:
         if branch_ids is not None:
             from app.modules.master_data.vehicle.models import Vehicle
             q = (q.join(Vehicle, Vehicle.id == MaintenanceOrder.vehicle_id)
-                .filter(Vehicle.branch_id.in_(branch_ids)))
+                .filter(self._vehicle_filter(branch_ids)))
 
         rows = [r for r in q.all() if r[1] > 0]
         rows.sort(key=lambda r: r[1], reverse=True)
@@ -706,7 +721,7 @@ class DashboardAnalyticsService:
             Vehicle.is_active.is_(True), Vehicle.status != "DISPOSED")
         branch_ids = self._scoped_branch_ids(user, branch_id)
         if branch_ids is not None:
-            q = q.filter(Vehicle.branch_id.in_(branch_ids))
+            q = q.filter(self._vehicle_filter(branch_ids))
         if company_id:
             # The due list above and this total MUST be scoped to the
             # same set, or "For Renewal" can exceed the fleet it is

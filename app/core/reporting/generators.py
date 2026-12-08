@@ -355,9 +355,12 @@ def generate_maintenance_cost_summary_xlsx(filters: dict = None, user=None):
                  or needle in (o.vehicle.conduction_number or "").lower()]
 
     if user is not None:
+        from app.core.company_resolution import effective_company_id
         scope_svc = UserOrgScopeService()
         orders = [o for o in orders
-                 if scope_svc.covers(user.id, branch_id=o.vehicle.branch_id)]
+                 if scope_svc.covers(
+                     user.id, branch_id=o.vehicle.branch_id,
+                     company_id=effective_company_id(o.vehicle))]
 
     columns = ["MO Number", "Vehicle", "Branch", "Category",
               "Maintenance Type", "Completed Date", "Actual Cost"]

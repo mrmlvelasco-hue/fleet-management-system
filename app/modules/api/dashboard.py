@@ -466,19 +466,13 @@ def dashboard_companies(api_user):
     A branch-scoped user is offered only the Company their own branch
     rolls up to, so the filter can never suggest data they may not see.
     """
-    from app.extensions import db
-    from app.core.company_resolution import company_options
-    from app.modules.master_data.org.models import Branch, OrgCompany
-
-    q = OrgCompany.query.filter_by(is_active=True)
-    if api_user.branch_id is not None:
-        branch = db.session.get(Branch, api_user.branch_id)
-        own = getattr(branch, "company_id", None)
-        # No mapped Company yet means nothing to offer -- an empty list,
-        # not every Company in the system.
-        q = q.filter(OrgCompany.id == own) if own else q.filter(db.false())
-    companies = q.order_by(OrgCompany.short_name).all()
-    return jsonify({"items": company_options(companies)})
+    # 2026-12-09: the user's Company access (user form), the same list
+    # every module filter offers -- see allowed_company_options. A user
+    # still on the legacy single Branch gets that Branch's company.
+    from app.modules.user_management.org_scope_service import (
+        UserOrgScopeService)
+    return jsonify({
+        "items": UserOrgScopeService().allowed_company_options(api_user)})
 
 
 @bp.route("/dashboard/awaiting-approval", methods=["GET"])
@@ -1161,12 +1155,8 @@ def dashboard_maintenance_cost_trend_grouped(api_user):
     from app.extensions import db
     from app.modules.master_data.org.models import OrgCompany
 
-    cq = OrgCompany.query.filter_by(is_active=True)
-    if api_user is not None and api_user.branch_id is not None:
-        branch = db.session.get(Branch, api_user.branch_id)
-        own = getattr(branch, "company_id", None)
-        cq = cq.filter(OrgCompany.id == own) if own else cq.filter(db.false())
-    from app.core.company_resolution import company_options
-    payload["companies"] = company_options(
-        cq.order_by(OrgCompany.short_name).all())
+    from app.modules.user_management.org_scope_service import (
+        UserOrgScopeService)
+    payload["companies"] = UserOrgScopeService().allowed_company_options(
+        api_user)
     return jsonify(payload)

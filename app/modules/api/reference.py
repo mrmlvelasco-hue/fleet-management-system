@@ -619,8 +619,17 @@ def reference_org_companies(api_user):
                or q in (c.company_name or "").lower()]
     if (request.args.get("grouped") or "").strip().lower() in (
             "1", "true", "yes"):
-        from app.core.company_resolution import company_options
-        options = company_options(rows)
+        # The FILTER shape (module lists, reports, dashboard): only the
+        # companies this user's access reaches (2026-12-09), so a filter
+        # never offers data the user cannot see. The per-row shape below
+        # stays unrestricted -- it files records, it does not filter.
+        from app.modules.user_management.org_scope_service import (
+            UserOrgScopeService)
+        options = UserOrgScopeService().allowed_company_options(api_user)
+        if q:
+            options = [o for o in options
+                       if q in (o.get("short_name") or "").lower()
+                       or q in (o.get("company_name") or "").lower()]
         return jsonify({
             "items": options[:_PICKER_LIMIT],
             "has_more": len(options) > _PICKER_LIMIT,

@@ -211,9 +211,43 @@ def _user_json(u, *, detail=False):
             u.last_login_at.isoformat() if u.last_login_at else None),
         "roles": [{"id": r.id, "name": r.name} for r in (u.roles or [])],
     }
+    # Company access (2026-12-09): the user form's Company field. One
+    # entry per company, as on the dashboard filter; empty = global.
+    # Shown on the list too, where the Branch column used to be.
+    from app.core.company_resolution import company_display
+    from app.modules.master_data.org.models import OrgCompany
+    from app.modules.user_management.org_scope_service import (
+        UserOrgScopeService)
+    company_ids = UserOrgScopeService().company_access_ids(u)
+    data["company_ids"] = company_ids
+    data["companies"] = sorted(
+        company_display(db.session.get(OrgCompany, cid))
+        for cid in company_ids)
     if detail:
         data["role_ids"] = [r.id for r in (u.roles or [])]
     return data
+
+
+def _apply_company_access(u, p):
+    """Write the form's company_ids, when the payload carries them.
+    Absent = leave access alone (a PATCH of the email must not widen or
+    narrow anyone). Saving it also retires the legacy single Branch: the
+    form no longer shows Branch, and company access replaces it."""
+    if "company_ids" not in p:
+        return None
+    from app.modules.user_management.org_scope_service import (
+        InvalidScopeError, UserOrgScopeService)
+    ids = p.get("company_ids") or []
+    if not isinstance(ids, list):
+        return _validation("company_ids must be a list.", "company_ids")
+    try:
+        UserOrgScopeService().set_company_access(u.id, ids)
+    except InvalidScopeError as exc:
+        return _validation(str(exc), "company_ids")
+    if u.branch_id is not None:
+        u.branch_id = None
+        db.session.commit()
+    return None
 
 
 @bp.route("/admin/users", methods=["GET"])
@@ -314,6 +348,11 @@ def create_user(api_user):
         )
     except Exception as e:
         return _conflict(str(e))
+    refused = _apply_company_access(u, p)
+    if refused:
+        db.session.delete(u)
+        db.session.commit()
+        return refused
     assigned_role_ids = sorted(r.id for r in (u.roles or []))
     if assigned_role_ids:
         _log_relationship_change(
@@ -375,6 +414,9 @@ def update_user(api_user, uid):
         return _conflict(str(e))
     if u is None:
         return _not_found("User")
+    refused = _apply_company_access(u, p)
+    if refused:
+        return refused
     new_role_ids = sorted(r.id for r in (u.roles or []))
     _log_relationship_change(
         table_name="user_roles", record_id=u.id,
@@ -988,7 +1030,7 @@ def create_numbering(api_user):
 # never touched the record the rule reads.
 
 def _scope_json(s):
-    from app.core.company_resolution import company_label
+    from app.core.company_resolution import company_display, company_label
     branch = getattr(s, "branch", None)
     return {
         "id": s.id,
@@ -1005,8 +1047,13 @@ def _scope_json(s):
         "company_id": s.company_id,
         # Short names repeat across Regions/Areas ("Excellence" x5):
         # the label carries the Region / Area that tells them apart.
-        "company_name": (company_label(s.company)
-                         if getattr(s, "company", None) else None),
+        # A whole-company scope (the user form's Company field) is named
+        # as the dashboard names a company; a one-location scope keeps
+        # its Region / Area.
+        "company_name": (
+            (company_display(s.company) if s.scope_type == "ORG_COMPANY_ALL"
+             else company_label(s.company))
+            if getattr(s, "company", None) else None),
         "region_id": s.region_id,
         "region_name": (s.region.name if getattr(s, "region", None) else None),
         "area_district_id": s.area_district_id,

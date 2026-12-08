@@ -21,6 +21,13 @@ from app.core.ttl_cache import ttl_cached
 _REGISTRATIONS_EXPIRING_TTL = 12
 
 
+def _eff(vehicle):
+    """A vehicle's effective Company, for covers() -- Company access
+    (2026-12-09) as well as Branch."""
+    from app.core.company_resolution import effective_company_id
+    return effective_company_id(vehicle)
+
+
 def _company_of(vehicle, mapped=None):
     """Effective Company of a vehicle: its own, else its branch's.
 
@@ -100,7 +107,8 @@ class DashboardService:
             UserOrgScopeService)
         scope_svc = UserOrgScopeService()
         return len([d for d in due
-                   if scope_svc.covers(user.id, branch_id=d["vehicle"].branch_id)])
+                   if scope_svc.covers(user.id, branch_id=d["vehicle"].branch_id,
+                                      company_id=_eff(d["vehicle"]))])
 
     def recent_vehicles(self, user=None, limit: int = 10) -> list:
         """Return the most recent org-scoped vehicles for the Vehicle List
@@ -171,4 +179,5 @@ class DashboardService:
         scope_svc = UserOrgScopeService()
         return len([r for r in due
                    if scope_svc.covers(user.id,
-                                      branch_id=r["vehicle"].branch_id)])
+                                      branch_id=r["vehicle"].branch_id,
+                                      company_id=_eff(r["vehicle"]))])

@@ -7,7 +7,14 @@ from app.extensions import db
 from app.modules.user_management.models import UserOrgScope
 
 VALID_SCOPE_TYPES = {"BRANCH", "BUSINESS_UNIT", "COMPANY", "GLOBAL",
-                     "ORG_COMPANY", "ORG_REGION", "ORG_AREA_DISTRICT"}
+                     "ORG_COMPANY", "ORG_REGION", "ORG_AREA_DISTRICT",
+                     "ORG_COMPANY_ALL"}
+
+# ORG_COMPANY_ALL (2026-12-09): a WHOLE company -- every Region / Area row
+# of it, the same unit as the dashboard's Company filter. Set from the
+# user form's Company field; company_id holds any row of the company.
+# ORG_COMPANY stays one row (one location) for the Access screen.
+WHOLE_COMPANY = "ORG_COMPANY_ALL"
 
 # Stage 3B: these three are the real per-company scopes, kept deliberately
 # separate from the legacy "COMPANY" value (which means unrestricted, same
@@ -35,7 +42,7 @@ class UserOrgScopeService:
         if scope_type == "BUSINESS_UNIT" and not business_unit_id:
             raise InvalidScopeError(
                 "BUSINESS_UNIT scope requires a business_unit_id.")
-        if scope_type == "ORG_COMPANY" and not company_id:
+        if scope_type in ("ORG_COMPANY", WHOLE_COMPANY) and not company_id:
             raise InvalidScopeError(
                 "ORG_COMPANY scope requires a company_id.")
         if scope_type == "ORG_REGION" and not region_id:
@@ -52,6 +59,7 @@ class UserOrgScopeService:
         for kind, model, value in (
                 ("BRANCH", Branch, branch_id),
                 ("ORG_COMPANY", OrgCompany, company_id),
+                (WHOLE_COMPANY, OrgCompany, company_id),
                 ("ORG_REGION", Region, region_id),
                 ("ORG_AREA_DISTRICT", AreaDistrict, area_district_id)):
             if scope_type == kind and db.session.get(model, value) is None:
@@ -64,7 +72,8 @@ class UserOrgScopeService:
             branch_id=branch_id if scope_type == "BRANCH" else None,
             business_unit_id=business_unit_id
             if scope_type == "BUSINESS_UNIT" else None,
-            company_id=company_id if scope_type == "ORG_COMPANY" else None,
+            company_id=company_id
+            if scope_type in ("ORG_COMPANY", WHOLE_COMPANY) else None,
             region_id=region_id if scope_type == "ORG_REGION" else None,
             area_district_id=area_district_id
             if scope_type == "ORG_AREA_DISTRICT" else None)
@@ -185,7 +194,8 @@ class UserOrgScopeService:
         must not widen to the company's other Regions/Areas (see
         exact_company_filter).
         """
-        from app.core.company_resolution import companies_in_scope
+        from app.core.company_resolution import (
+            companies_in_scope, company_group_ids)
         from app.modules.master_data.org.models import Branch
         scopes = self.list_for_user(user_id)
         if not scopes:
@@ -202,9 +212,81 @@ class UserOrgScopeService:
         for sc in scopes:
             if sc.scope_type == "ORG_COMPANY" and sc.company_id:
                 ids.add(sc.company_id)
+            elif sc.scope_type == WHOLE_COMPANY and sc.company_id:
+                ids.update(company_group_ids(sc.company_id))
             elif sc.scope_type in ("ORG_REGION", "ORG_AREA_DISTRICT"):
                 ids.update(companies_in_scope(sc))
         return ids
+
+    # ── the user form's Company field (2026-12-09) ──────────────────────
+
+    def company_access_ids(self, user) -> list:
+        """The companies the user form shows as picked: one id per
+        company (its lowest row id, as the dashboard list sends). A user
+        still carrying only the legacy User.branch_id is shown that
+        Branch's company, so saving the form moves them across."""
+        from app.core.company_resolution import company_group_ids
+        from app.modules.master_data.org.models import Branch
+        picked = [sc.company_id for sc in self.list_for_user(user.id)
+                  if sc.scope_type == WHOLE_COMPANY and sc.company_id]
+        if not picked and getattr(user, "branch_id", None):
+            branch = db.session.get(Branch, user.branch_id)
+            if branch is not None and branch.company_id:
+                picked = [branch.company_id]
+        out = set()
+        for cid in picked:
+            group = company_group_ids(cid)
+            out.add(min(group) if group else cid)
+        return sorted(out)
+
+    def set_company_access(self, user_id: int, company_ids) -> None:
+        """Make the user's whole-company access exactly `company_ids`
+        (any row of each company; two rows of one company are one).
+        Empty = no company restriction from this field -- global, unless
+        a Region / Area / location scope from the Access screen remains.
+        Other scope types are left alone."""
+        from app.core.company_resolution import company_group_ids
+        from app.modules.master_data.org.models import OrgCompany
+        wanted = {}
+        for cid in company_ids or []:
+            try:
+                cid = int(cid)
+            except (TypeError, ValueError):
+                raise InvalidScopeError(f"Company id {cid!r} is not a number.")
+            if db.session.get(OrgCompany, cid) is None:
+                raise InvalidScopeError(
+                    f"Company id {cid} does not exist.")
+            group = company_group_ids(cid) or {cid}
+            wanted[min(group)] = True
+        for sc in list(self.list_for_user(user_id)):
+            if sc.scope_type == WHOLE_COMPANY:
+                db.session.delete(sc)
+        for cid in sorted(wanted):
+            db.session.add(UserOrgScope(user_id=user_id,
+                                        scope_type=WHOLE_COMPANY,
+                                        company_id=cid))
+        db.session.commit()
+        self.invalidate_cache()
+
+    def allowed_company_options(self, user):
+        """The Company FILTER options a user may be offered -- one per
+        company, as on the dashboard (company_options). Every company for
+        an unrestricted user; otherwise only companies the user's access
+        reaches. The module lists and the dashboard both use this, so a
+        filter never suggests data the user cannot see."""
+        from app.core.company_resolution import company_options
+        from app.modules.master_data.org.models import Branch, OrgCompany
+        q = OrgCompany.query.filter_by(is_active=True)
+        if user is not None:
+            allowed = self.allowed_company_ids(user.id)
+            if allowed is None and getattr(user, "branch_id", None):
+                # Legacy: the single User.branch_id with no scope rows.
+                branch = db.session.get(Branch, user.branch_id)
+                own = getattr(branch, "company_id", None)
+                allowed = {own} if own else set()
+            if allowed is not None:
+                q = q.filter(OrgCompany.id.in_(list(allowed) or [-1]))
+        return company_options(q.order_by(OrgCompany.short_name).all())
 
     def vehicle_scope_clause(self, user_id: int):
         """SQL on Vehicle for "this user's scope reaches this vehicle",
@@ -394,6 +476,11 @@ class UserOrgScopeService:
                     and getattr(scope.branch, "company_id", None)
                     == company_id):
                 return True
+            if (scope.scope_type == WHOLE_COMPANY and company_id is not None
+                    and scope.company_id is not None):
+                from app.core.company_resolution import company_group_ids
+                if company_id in company_group_ids(scope.company_id):
+                    return True
             if (scope.scope_type == "BUSINESS_UNIT" and business_unit_id is not None
                     and scope.business_unit_id == business_unit_id):
                 return True
@@ -432,3 +519,32 @@ def _vehicle_reach_clause(Vehicle, branch_ids, company_ids):
             Vehicle.branch_id.in_(db.session.query(Branch.id)
                                   .filter(Branch.company_id.in_(ids)))))
     return or_(*parts) if parts else false()
+
+
+class VehicleScope(list):
+    """What a restricted user may see of records reached through a
+    vehicle (fuel, the dashboard): the branch ids (the list
+    itself, so a caller written for the old list keeps working) plus the
+    Company rows their scope reaches (`company_ids`).
+
+    Company-level access, client decision 2026-12-08 (UAT gap review G4):
+    fuel used to be scoped by Branch alone, so a user holding only a
+    Company / Region / Area scope saw no fuel at all, and a branch-scoped
+    user missed every vehicle filed under their Company with no Branch.
+    Use vehicle_clause() / covers_vehicle() rather than the bare list.
+    """
+
+    def __init__(self, branch_ids=(), company_ids=()):
+        super().__init__(branch_ids)
+        self.company_ids = set(company_ids)
+
+    def vehicle_clause(self):
+        from app.modules.master_data.vehicle.models import Vehicle
+        return _vehicle_reach_clause(Vehicle, list(self), self.company_ids)
+
+    def covers_vehicle(self, vehicle) -> bool:
+        if vehicle is None:
+            return False
+        from app.core.company_resolution import effective_company_id
+        return (vehicle.branch_id in self
+                or effective_company_id(vehicle) in self.company_ids)
