@@ -988,16 +988,24 @@ def create_numbering(api_user):
 # never touched the record the rule reads.
 
 def _scope_json(s):
+    from app.core.company_resolution import company_label
+    branch = getattr(s, "branch", None)
     return {
         "id": s.id,
         "scope_type": s.scope_type,
         "branch_id": s.branch_id,
-        "branch_name": s.branch.name if getattr(s, "branch", None) else None,
+        "branch_name": branch.name if branch else None,
+        # A Branch scope reaches its Branch's Company too (2026-12-08):
+        # the screen says which, so the admin sees the real reach.
+        "branch_company_name": company_label(getattr(branch, "company", None))
+        if branch is not None else None,
         "business_unit_id": s.business_unit_id,
         "business_unit_name": (s.business_unit.name
                                if getattr(s, "business_unit", None) else None),
         "company_id": s.company_id,
-        "company_name": (s.company.short_name
+        # Short names repeat across Regions/Areas ("Excellence" x5):
+        # the label carries the Region / Area that tells them apart.
+        "company_name": (company_label(s.company)
                          if getattr(s, "company", None) else None),
         "region_id": s.region_id,
         "region_name": (s.region.name if getattr(s, "region", None) else None),

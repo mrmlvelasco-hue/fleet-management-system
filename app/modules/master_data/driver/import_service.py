@@ -23,7 +23,11 @@ Rules agreed with the client (same as vendor/vehicle):
   * dry_run (the default upstream) runs EVERY check and writes nothing.
 
 Lookup columns (branch_code, department_code, assignee_type, status) are
-matched by CODE, never by id.
+matched by CODE. Company is the exception: Company rows have no code and
+their short names repeat (one per Region / Area), so the `company_id`
+column takes the Company's unique ID, listed with its label on the
+Reference sheet (UAT gap review G8, 2026-12-08 -- the import used to
+require branch_code, and Branch is being retired).
 
 **Photo is deliberately NOT a template column.** DriverService.create()
 requires a photo file for every new record while System Parameter
@@ -69,9 +73,15 @@ TEMPLATE_COLUMNS = [
     ("nickname", False, ""),
     ("assignee_type", False, "DRIVER, EMPLOYEE, THIRD_PARTY_DELIVERY or "
                              "CONSULTANT. Blank = DRIVER."),
-    ("branch_code", True, "See Branch codes below."),
+    ("company_id", False, "The Company's ID number -- see Valid Company "
+                          "IDs below. Short names repeat across Regions "
+                          "and Areas, so the ID is what identifies one. "
+                          "Blank = the Company selected on the import "
+                          "screen, else the Branch's own Company."),
+    ("branch_code", False, "Optional (legacy). Older templates may still "
+                           "carry it; its Company must match the row's."),
     ("department_code", False, "See Department codes below. Looked up "
-                               "within the row's own Branch."),
+                               "within the row's own Company (or Branch)."),
     ("section", False, ""),
     ("position", False, ""),
     ("job_title", False, "Used on the PM Work Order report's Assignee "
@@ -173,12 +183,22 @@ def build_template(company_id: int = None) -> bytes:
         "emergency_contact_number": "0918 000 0000", "business_name": "",
         "business_address": "", "business_contact_no": "", "status": "ACTIVE",
     }
+    from app.modules.master_data.org.models import OrgCompany
+    from app.core.company_resolution import company_label
+    company_query = OrgCompany.query
+    if company_id is not None:
+        company_query = company_query.filter_by(id=company_id)
+    companies = company_query.order_by(OrgCompany.short_name,
+                                       OrgCompany.id).all()
+    example["company_id"] = companies[0].id if companies else ""
     first_branch_query = Branch.query.filter_by(is_active=True)
     if company_id is not None:
         first_branch_query = first_branch_query.filter_by(
             company_id=company_id)
     first_branch = first_branch_query.order_by(Branch.code).first()
-    example["branch_code"] = first_branch.code if first_branch else "BR-001"
+    # Branch is optional now; the example leaves it blank so a new file
+    # is filed by Company alone.
+    example["branch_code"] = ""
     ws.append([example.get(h, "") for h in headers])
     for idx in range(1, len(headers) + 1):
         ws.cell(row=2, column=idx).font = Font(italic=True, color="888888")
@@ -219,7 +239,13 @@ def build_template(company_id: int = None) -> bytes:
         ref.append([s])
 
     ref.append([])
-    ref.append(["Valid Branch codes:"])
+    ref.append(["Valid Company IDs (use the number in company_id):"])
+    ref.cell(ref.max_row, 1).font = Font(bold=True)
+    for c in companies:
+        ref.append([c.id, company_label(c)])
+
+    ref.append([])
+    ref.append(["Valid Branch codes (optional, legacy):"])
     ref.cell(ref.max_row, 1).font = Font(bold=True)
     branch_query = Branch.query.filter_by(is_active=True)
     if company_id is not None:
@@ -327,11 +353,19 @@ def import_drivers(file_stream, dry_run: bool = True,
         branches = {b.code.upper(): b
                    for b in Branch.query.filter_by(
                        company_id=company_id).all() if b.code}
+    from app.modules.master_data.org.models import OrgCompany
+    from app.core.company_resolution import effective_company_id
+    companies = {c.id: c for c in OrgCompany.query.all()}
     departments_by_branch = {}
+    departments_by_company = {}
     for d in Department.query.all():
         if d.code:
             departments_by_branch.setdefault(d.branch_id, {})[
                 d.code.upper()] = d.id
+            dept_company = effective_company_id(d)
+            if dept_company is not None:
+                departments_by_company.setdefault(dept_company, {})[
+                    d.code.upper()] = d.id
     existing_employee_numbers = {
         e.upper() for (e,) in
         db.session.query(Driver.employee_number).all() if e}
@@ -423,11 +457,41 @@ def import_drivers(file_stream, dry_run: bool = True,
         if email and not _EMAIL.match(email):
             errors.append(f"email '{email}' is not a valid email address")
 
+        # ── Company, then the optional legacy Branch ────────────────
+        row_company_id = None
+        raw_company = row[idx["company_id"]] if (
+            "company_id" in idx and idx["company_id"] < len(row)) else None
+        raw_company = _clean(raw_company) if not isinstance(
+            raw_company, (int, float)) else raw_company
+        if raw_company not in (None, ""):
+            try:
+                as_number = float(raw_company)
+                if as_number != int(as_number):
+                    raise ValueError
+                row_company_id = int(as_number)
+            except (TypeError, ValueError):
+                errors.append(
+                    f"company_id '{raw_company}' must be the Company's ID "
+                    f"number -- see Valid Company IDs on the Reference "
+                    f"sheet")
+            else:
+                if row_company_id not in companies:
+                    errors.append(f"unknown company_id '{row_company_id}'")
+                    row_company_id = None
+                elif (company_id is not None
+                      and row_company_id != company_id):
+                    errors.append(
+                        f"company_id '{row_company_id}' is not the "
+                        f"selected Company")
+                    row_company_id = None
+            company_cell_ok = row_company_id is not None
+        else:
+            company_cell_ok = False
+            row_company_id = company_id
+
         branch_code = get("branch_code")
         branch = None
-        if not branch_code:
-            errors.append("branch_code is required")
-        else:
+        if branch_code:
             branch = branches.get(branch_code.upper())
             if branch is None:
                 if branch_code.upper() in all_branches:
@@ -436,21 +500,42 @@ def import_drivers(file_stream, dry_run: bool = True,
                         f"the selected Company")
                 else:
                     errors.append(f"unknown branch code '{branch_code}'")
+            elif (company_cell_ok and branch.company_id is not None
+                  and branch.company_id != row_company_id):
+                errors.append(
+                    f"branch_code '{branch_code}' belongs to a different "
+                    f"Company than company_id '{row_company_id}'")
+                branch = None
+        if row_company_id is None and branch is not None:
+            # Older, branch-only file: the Branch's own Company.
+            row_company_id = branch.company_id
+        if (row_company_id is None and branch is None and not branch_code
+                and raw_company in (None, "")):
+            errors.append(
+                "company_id is required (or, in an older file, a "
+                "branch_code)")
 
         department_id = None
         department_code = get("department_code")
         if department_code:
+            key = department_code.upper()
             if branch is not None:
                 department_id = departments_by_branch.get(
-                    branch.id, {}).get(department_code.upper())
-                if department_id is None:
+                    branch.id, {}).get(key)
+            if department_id is None and row_company_id is not None:
+                department_id = departments_by_company.get(
+                    row_company_id, {}).get(key)
+            if department_id is None:
+                if branch is None and row_company_id is None:
+                    errors.append(
+                        "department_code given without a resolvable "
+                        "company_id or branch_code")
+                else:
+                    where = (f"branch '{branch_code}'" if branch is not None
+                             else f"company_id '{row_company_id}'")
                     errors.append(
                         f"unknown department code '{department_code}' for "
-                        f"branch '{branch_code}'")
-            else:
-                errors.append(
-                    "department_code given without a resolvable "
-                    "branch_code")
+                        f"{where}")
 
         license_expiry = None
         try:
@@ -488,9 +573,12 @@ def import_drivers(file_stream, dry_run: bool = True,
             optional["status"] = status
             if department_id:
                 optional["department_id"] = department_id
+            if row_company_id is not None:
+                optional["company_id"] = row_company_id
             driver = svc.create(
                 employee_number=employee_number, first_name=first_name,
-                last_name=last_name, branch_id=branch.id,
+                last_name=last_name,
+                branch_id=branch.id if branch is not None else None,
                 assignee_type=assignee_type,
                 license_number=license_number,
                 license_expiry=license_expiry,

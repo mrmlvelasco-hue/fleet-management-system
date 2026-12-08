@@ -195,7 +195,9 @@ def test_assigning_an_org_company_scope(app, client, org_env):
     assert r.status_code == 201
     body = _body(r)
     assert body["company_id"] == company.id
-    assert body["company_name"] == "Excellence API"
+    # The full label (2026-12-08): short names repeat across Regions /
+    # Areas, so the Region / Area is what tells one row from another.
+    assert body["company_name"] == "Excellence API (Luzon API / San Mateo API)"
     svc = UserOrgScopeService()
     assert svc.covers(target.id, company_id=company.id) is True
 

@@ -761,6 +761,13 @@ def _seed_system_parameters() -> None:
          "listed. Either way, every row's problems are always shown "
          "before import."),
 
+        ("FUEL_DUPLICATE_MATCH", "DATETIME,REFERENCE,LITRES,AMOUNT",
+         "STRING", "FUEL",
+         "Fields that make two fills of one vehicle a duplicate on "
+         "import: DATETIME, DATE, REFERENCE, LITRES, AMOUNT, CARD, "
+         "STATION (comma-separated). Same vehicle + date/time + reference "
+         "is never stored twice."),
+
         # ── Notifications ────────────────────────────────────────────
         # Michael, 2026-11-03: "the document is not link or click" --
         # get_view_url() was building a bare relative path with Flask's

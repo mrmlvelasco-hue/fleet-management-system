@@ -29,9 +29,48 @@ from app.extensions import db
 from app.core.request_cache import request_cached
 
 
+class FuelScope(list):
+    """What a restricted user may see of fuel: the branch ids (the list
+    itself, so a caller written for the old list keeps working) plus the
+    Company rows their scope reaches (`company_ids`).
+
+    Company-level access, client decision 2026-12-08 (UAT gap review G4):
+    fuel used to be scoped by Branch alone, so a user holding only a
+    Company / Region / Area scope saw no fuel at all, and a branch-scoped
+    user missed every vehicle filed under their Company with no Branch.
+    Use vehicle_clause() / covers_vehicle() rather than the bare list.
+    """
+
+    def __init__(self, branch_ids=(), company_ids=()):
+        super().__init__(branch_ids)
+        self.company_ids = set(company_ids)
+
+    def vehicle_clause(self):
+        from app.modules.master_data.vehicle.models import Vehicle
+        from app.modules.user_management.org_scope_service import (
+            _vehicle_reach_clause)
+        return _vehicle_reach_clause(Vehicle, list(self), self.company_ids)
+
+    def covers_vehicle(self, vehicle) -> bool:
+        if vehicle is None:
+            return False
+        from app.core.company_resolution import effective_company_id
+        return (vehicle.branch_id in self
+                or effective_company_id(vehicle) in self.company_ids)
+
+
+def fuel_vehicle_clause(scope):
+    """SQL on Vehicle for a fuel scope: a FuelScope's full reach, or --
+    for a plain list from an older caller -- its branch ids."""
+    from app.modules.master_data.vehicle.models import Vehicle
+    if isinstance(scope, FuelScope):
+        return scope.vehicle_clause()
+    return Vehicle.branch_id.in_(list(scope))
+
+
 def fuel_scope_ids(user, branch_id=None):
-    """The branch ids a fuel query/summary should be scoped to for this
-    user and an already-requested branch_id filter, if any.
+    """The scope a fuel query/summary should apply for this user and an
+    already-requested branch_id filter, if any.
 
     One shared rule for every fuel screen (API list/export, the Jinja
     list/export/analytics pages) rather than re-deriving it per screen,
@@ -39,20 +78,29 @@ def fuel_scope_ids(user, branch_id=None):
     apart in the first place.
 
     Returns None for "no filter at all" (an unrestricted user with no
-    explicit branch_id asked for). Otherwise a (possibly empty) list of
-    branch ids; an explicit branch_id outside a restricted user's own
-    scope resolves to an EMPTY list rather than being honoured, so a
-    crafted filter can never reach outside that user's access.
+    explicit branch_id asked for). Otherwise a FuelScope (a list of
+    branch ids that also carries the Company rows reached); an explicit
+    branch_id outside a restricted user's own scope resolves to an EMPTY
+    scope rather than being honoured, so a crafted filter can never reach
+    outside that user's access.
     """
     from app.modules.user_management.org_scope_service import (
         UserOrgScopeService)
-    allowed = (UserOrgScopeService().allowed_branch_ids(user.id)
-              if user is not None else None)
-    if allowed is None:
-        return [branch_id] if branch_id is not None else None
+    svc = UserOrgScopeService()
+    company_ids = (svc.allowed_company_ids(user.id)
+                   if user is not None else None)
+    if company_ids is None:
+        return FuelScope([branch_id]) if branch_id is not None else None
+    allowed = svc.allowed_branch_ids(user.id) or []
     if branch_id is not None:
-        return [branch_id] if branch_id in allowed else []
-    return allowed
+        from app.extensions import db
+        from app.modules.master_data.org.models import Branch
+        branch = db.session.get(Branch, branch_id)
+        inside = branch_id in allowed or (
+            branch is not None and branch.company_id in company_ids)
+        # Narrowed to the one branch asked for -- never widened.
+        return FuelScope([branch_id]) if inside else FuelScope()
+    return FuelScope(allowed, company_ids)
 
 
 class FuelAnomalyCodes:
@@ -241,7 +289,7 @@ class FuelAnalyticsService:
                 q = q.join(Vehicle, FuelTransaction.vehicle_id == Vehicle.id)
                 if branch_id is not None:
                     if isinstance(branch_id, (list, tuple, set)):
-                        q = q.filter(Vehicle.branch_id.in_(branch_id))
+                        q = q.filter(fuel_vehicle_clause(branch_id))
                     else:
                         q = q.filter(Vehicle.branch_id == branch_id)
                 if company_id is not None:

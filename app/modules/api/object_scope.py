@@ -134,6 +134,9 @@ def _fuel_visible(user, record_id) -> bool:
     if scope_ids is None:
         return True
     vehicle = getattr(txn, "vehicle", None)
+    if hasattr(scope_ids, "covers_vehicle"):
+        # Branch OR the Company the scope reaches (2026-12-08).
+        return scope_ids.covers_vehicle(vehicle)
     return vehicle is not None and vehicle.branch_id in scope_ids
 
 

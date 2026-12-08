@@ -63,23 +63,28 @@ def test_fleet_by_branch_excludes_disposed(db, fleet):
 
 
 def test_maintenance_cost_trend_sums_by_month(db, fleet):
+    # Dated relative to today, inside the 6-month window. Fixed June 2026
+    # dates fell out of the trailing window in December 2026 (2026-12-08).
+    from datetime import timedelta
     vt, branch_a, branch_b, v1, v2, v3 = fleet
+    month_start = (date.today().replace(day=1) - timedelta(days=1)).replace(day=1)
+    label = month_start.strftime("%b %Y")
     mt = MaintenanceTypeService().create(code="PMS-AN", name="PMS",
                                          category="PREVENTIVE")
     svc = MaintenanceOrderService()
     mo1 = svc.create(vehicle_id=v1.id, maintenance_type_id=mt.id,
-                     scheduled_date=date(2026, 6, 1), user=None)
+                     scheduled_date=month_start, user=None)
     mo1.status, mo1.completed_date, mo1.actual_cost = (
-        "COMPLETED", date(2026, 6, 10), 5000)
+        "COMPLETED", month_start + timedelta(days=9), 5000)
     mo2 = svc.create(vehicle_id=v1.id, maintenance_type_id=mt.id,
-                     scheduled_date=date(2026, 6, 5), user=None)
+                     scheduled_date=month_start + timedelta(days=4), user=None)
     mo2.status, mo2.completed_date, mo2.actual_cost = (
-        "COMPLETED", date(2026, 6, 20), 2500)
+        "COMPLETED", month_start + timedelta(days=19), 2500)
     db.session.commit()
 
     result = DashboardAnalyticsService().maintenance_cost_trend(months=6)
     totals = dict(zip(result["labels"], result["data"]))
-    assert totals.get("Jun 2026") == 7500.0
+    assert totals.get(label) == 7500.0
 
 
 def test_maintenance_cost_trend_excludes_non_completed_orders(db, fleet):

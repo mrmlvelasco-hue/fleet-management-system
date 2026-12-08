@@ -2109,7 +2109,8 @@ def maintenanceinvoice_reopen(iid):
 def fuel_list():
     from app.modules.transactions.fuel.models import FuelTransaction
     from app.modules.transactions.fuel.analytics import (
-        FuelAnalyticsService, FuelAnomalyCodes, fuel_scope_ids)
+        FuelAnalyticsService, FuelAnomalyCodes, fuel_scope_ids,
+        fuel_vehicle_clause)
     from app.modules.master_data.org.service import BranchService
 
     view = request.args.get("view", "all")
@@ -2132,7 +2133,7 @@ def fuel_list():
         from app.modules.master_data.vehicle.models import Vehicle
         query = query.join(Vehicle, Vehicle.id == FuelTransaction.vehicle_id)
         if scope_ids is not None:
-            query = query.filter(Vehicle.branch_id.in_(scope_ids))
+            query = query.filter(fuel_vehicle_clause(scope_ids))
         if vehicle_status:
             query = query.filter(Vehicle.status == vehicle_status)
 
@@ -2309,7 +2310,8 @@ def fuel_export():
     from flask import send_file
     from app.modules.transactions.fuel.models import FuelTransaction
     from app.modules.transactions.fuel.import_export import export_fuel
-    from app.modules.transactions.fuel.analytics import fuel_scope_ids
+    from app.modules.transactions.fuel.analytics import (
+        fuel_scope_ids, fuel_vehicle_clause)
     from app.modules.api.fuel import _EXPORT_DEFAULT_DAYS, _EXPORT_ROW_CAP
 
     query = FuelTransaction.query
@@ -2318,7 +2320,7 @@ def fuel_export():
     if scope_ids is not None:
         from app.modules.master_data.vehicle.models import Vehicle
         query = query.join(Vehicle, Vehicle.id == FuelTransaction.vehicle_id) \
-                    .filter(Vehicle.branch_id.in_(scope_ids))
+                    .filter(fuel_vehicle_clause(scope_ids))
 
     date_from = (request.args.get("date_from") or "").strip()
     date_to = (request.args.get("date_to") or "").strip()
@@ -2374,9 +2376,14 @@ def fuel_import():
         else:
             commit = request.form.get("commit") == "1"
             try:
+                order = (request.form.get("date_order") or "AUTO").upper()
                 stats = import_fuel(uploaded.stream, dry_run=not commit,
                                    filename=uploaded.filename,
-                                   user_id=current_user.id)
+                                   user_id=current_user.id,
+                                   remove_duplicates=request.form.get(
+                                       "remove_duplicates", "1") != "0",
+                                   date_order=order if order in (
+                                       "MDY", "DMY") else "AUTO")
                 if commit:
                     if stats.get("committed"):
                         flash(f"Imported {stats['created']} transaction(s) "

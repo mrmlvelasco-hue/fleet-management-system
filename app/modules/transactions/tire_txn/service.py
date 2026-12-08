@@ -74,8 +74,29 @@ class TireTransactionService(BaseTransactionService):
         "tread_depth_mm": ("Tread depth (mm)", "text"),
         "pressure_psi": ("Pressure (psi)", "int"),
         "cost": ("Cost", "money"),
+        # Labor was set at create time only and could not be corrected
+        # afterwards (client report 2026-12-08).
+        "labor_cost": ("Labor", "money"),
         "remarks": ("Remarks", "text"),
     }
+
+    # Which edited fields re-route a pending approval (base update()):
+    # this document's money lives in these two, not in "amount".
+    APPROVAL_AMOUNT_FIELDS = ("cost", "labor_cost")
+
+    def _approval_amount(self, record):
+        """Route the approval on what the work costs: part + labor.
+
+        The base class reads amount / estimated_cost / actual_cost /
+        total_amount and falls back to 0 -- this document keeps its money
+        in cost + labor_cost, so it always routed as P0 and an amount-
+        banded approval path never applied (KI-35; client decision
+        2026-12-08). A missing part counts as zero. Re-read on every edit
+        by the base class, so a corrected cost re-routes a pending
+        approval the same way a Purchase Request does."""
+        from decimal import Decimal
+        return ((record.cost or Decimal("0"))
+                + (record.labor_cost or Decimal("0")))
     date_fields = (("transaction_date", "Transaction Date"),
                    ("created_at", "Created Date"))
 

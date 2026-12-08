@@ -45,6 +45,20 @@ class UserOrgScopeService:
             raise InvalidScopeError(
                 "ORG_AREA_DISTRICT scope requires an area_district_id.")
 
+        # The referenced row must exist: a scope pointing at nothing
+        # would restrict the user to an empty set without saying why.
+        from app.modules.master_data.org.models import (
+            AreaDistrict, Branch, OrgCompany, Region)
+        for kind, model, value in (
+                ("BRANCH", Branch, branch_id),
+                ("ORG_COMPANY", OrgCompany, company_id),
+                ("ORG_REGION", Region, region_id),
+                ("ORG_AREA_DISTRICT", AreaDistrict, area_district_id)):
+            if scope_type == kind and db.session.get(model, value) is None:
+                raise InvalidScopeError(
+                    f"{kind} scope refers to a record that does not "
+                    f"exist (id {value}).")
+
         scope = UserOrgScope(
             user_id=user_id, scope_type=scope_type,
             branch_id=branch_id if scope_type == "BRANCH" else None,
@@ -155,6 +169,59 @@ class UserOrgScopeService:
         return [sc.branch_id for sc in scopes
                if sc.scope_type == "BRANCH" and sc.branch_id is not None]
 
+    def allowed_company_ids(self, user_id: int):
+        """The Company ROWS a user's scope reaches, or None when the user
+        is unrestricted (no scope rows, or GLOBAL / legacy COMPANY).
+
+        Company-level access (client decision 2026-12-08, UAT gap review
+        G4): every Branch is linked to one Company row, and a BRANCH
+        scope reaches that Company -- so a branch-scoped user also sees
+        the Company's records that carry no Branch at all (every vehicle
+        enrolled since 2026-10-30), and nobody has to be reassigned.
+        ORG_COMPANY gives its own row; ORG_REGION / ORG_AREA_DISTRICT
+        every row filed under them.
+
+        Exact rows, never the whole-company group: an access boundary
+        must not widen to the company's other Regions/Areas (see
+        exact_company_filter).
+        """
+        from app.core.company_resolution import companies_in_scope
+        from app.modules.master_data.org.models import Branch
+        scopes = self.list_for_user(user_id)
+        if not scopes:
+            return None
+        if any(sc.scope_type in ("GLOBAL", "COMPANY") for sc in scopes):
+            return None
+        ids = set()
+        branch_ids = [sc.branch_id for sc in scopes
+                      if sc.scope_type == "BRANCH" and sc.branch_id]
+        if branch_ids:
+            ids.update(cid for (cid,) in db.session.query(Branch.company_id)
+                       .filter(Branch.id.in_(branch_ids),
+                               Branch.company_id.isnot(None)).all())
+        for sc in scopes:
+            if sc.scope_type == "ORG_COMPANY" and sc.company_id:
+                ids.add(sc.company_id)
+            elif sc.scope_type in ("ORG_REGION", "ORG_AREA_DISTRICT"):
+                ids.update(companies_in_scope(sc))
+        return ids
+
+    def vehicle_scope_clause(self, user_id: int):
+        """SQL on Vehicle for "this user's scope reaches this vehicle",
+        WITHOUT the created_by escape hatch -- for records reached
+        THROUGH a vehicle (fuel, transactions). None = unrestricted.
+
+        A vehicle is reached by its Branch being in a BRANCH scope, or
+        its effective Company (own, else its Branch's) being one of
+        allowed_company_ids()."""
+        from sqlalchemy import or_
+        from app.modules.master_data.vehicle.models import Vehicle
+        company_ids = self.allowed_company_ids(user_id)
+        if company_ids is None:
+            return None
+        branch_ids = self.allowed_branch_ids(user_id) or []
+        return _vehicle_reach_clause(Vehicle, branch_ids, company_ids)
+
     def sql_visibility_clause(self, user_id: int, model):
         """SQL equivalent of the `created_by == me OR covers(branch,
         company)` predicate that list() applies row-by-row in Python
@@ -196,13 +263,11 @@ class UserOrgScopeService:
         if ids and hasattr(model, "branch_id"):
             allowed.append(model.branch_id.in_(ids))
         if hasattr(model, "company_id"):
-            for sc in scopes:
-                if sc.scope_type == "ORG_COMPANY" and sc.company_id:
-                    allowed.append(
-                        exact_company_filter(model, sc.company_id))
-                elif sc.scope_type in ("ORG_REGION", "ORG_AREA_DISTRICT"):
-                    for cid in companies_in_scope(sc):
-                        allowed.append(exact_company_filter(model, cid))
+            # Every Company row the scope reaches -- including a BRANCH
+            # scope's own Company (2026-12-08), so records filed under
+            # the Company with no Branch are not hidden from it.
+            for cid in sorted(self.allowed_company_ids(user_id) or ()):
+                allowed.append(exact_company_filter(model, cid))
         return or_(*allowed)
 
     @staticmethod
@@ -321,6 +386,14 @@ class UserOrgScopeService:
             if (scope.scope_type == "BRANCH" and branch_id is not None
                     and scope.branch_id == branch_id):
                 return True
+            # A Branch scope reaches its Branch's Company (client
+            # decision 2026-12-08): a record filed under that Company
+            # with no Branch of its own is still this user's.
+            if (scope.scope_type == "BRANCH" and company_id is not None
+                    and scope.branch_id is not None
+                    and getattr(scope.branch, "company_id", None)
+                    == company_id):
+                return True
             if (scope.scope_type == "BUSINESS_UNIT" and business_unit_id is not None
                     and scope.business_unit_id == business_unit_id):
                 return True
@@ -340,3 +413,22 @@ class UserOrgScopeService:
                         and scope.area_district_id == company_area_id:
                     return True
         return False
+
+
+def _vehicle_reach_clause(Vehicle, branch_ids, company_ids):
+    """Vehicles in any of `branch_ids`, or whose effective Company (own,
+    else their Branch's) is one of `company_ids` -- exact rows. One
+    definition for every path that reaches records through a vehicle."""
+    from sqlalchemy import false, or_
+    from app.modules.master_data.org.models import Branch
+    parts = []
+    if branch_ids:
+        parts.append(Vehicle.branch_id.in_(list(branch_ids)))
+    if company_ids:
+        ids = list(company_ids)
+        parts.append(Vehicle.company_id.in_(ids))
+        parts.append(db.and_(
+            Vehicle.company_id.is_(None),
+            Vehicle.branch_id.in_(db.session.query(Branch.id)
+                                  .filter(Branch.company_id.in_(ids)))))
+    return or_(*parts) if parts else false()

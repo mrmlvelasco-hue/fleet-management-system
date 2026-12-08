@@ -259,17 +259,59 @@ def _to_int(value):
     return int(d) if d is not None else None
 
 
-def _to_datetime(value):
+import re as _re
+
+# A text date whose day and month could be swapped: 03/04/2026,
+# 3-4-2026, 03.04.2026 -- optionally followed by a time.
+_SLASH_DATE = _re.compile(
+    r"^\s*(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?:\s+(.*))?$")
+_TIME_FORMATS = ("%I:%M:%S %p", "%I:%M %p", "%H:%M:%S", "%H:%M")
+
+DATE_ORDERS = ("MDY", "DMY")
+DATE_ORDER_LABEL = {"MDY": "Month/Day", "DMY": "Day/Month"}
+
+
+def _parse_time(text):
+    for fmt in _TIME_FORMATS:
+        try:
+            return datetime.strptime(text.strip(), fmt).time()
+        except ValueError:
+            continue
+    raise ValueError(f"'{text}' is not a recognisable time")
+
+
+def _to_datetime(value, date_order="MDY"):
+    """Parse one statement date.
+
+    A day/month-ambiguous text date (03/04/2026) is read in `date_order`
+    -- MDY (Petron's own export) unless the file, or the user, says
+    otherwise; see analyse_date_order(). A text date that cannot be read
+    in that order (25/04/2026 as Month/Day) is an error naming the
+    order, never silently read the other way round.
+    """
     if value is None or str(value).strip() == "":
         raise ValueError("a transaction date is required")
     if isinstance(value, datetime):
         return value
     text = str(value).strip()
+    m = _SLASH_DATE.match(text)
+    if m:
+        a, b, year, rest = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+        month, day = (a, b) if date_order == "MDY" else (b, a)
+        try:
+            d = datetime(year, month, day)
+        except ValueError:
+            raise ValueError(
+                f"'{text}' cannot be read as "
+                f"{DATE_ORDER_LABEL.get(date_order, date_order)} -- check "
+                f"the file's date format")
+        if rest:
+            t = _parse_time(rest)
+            d = d.replace(hour=t.hour, minute=t.minute, second=t.second)
+        return d
     for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",   # <input type="datetime-local">
                "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
-               "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y %I:%M %p",  # Petron: 9/30/2026 1:46:08 PM
-               "%m/%d/%Y %H:%M", "%m/%d/%Y", "%d/%m/%Y %H:%M", "%d/%m/%Y",
-               "%d-%b-%Y %H:%M", "%d-%b-%Y"):
+               "%d-%b-%Y %H:%M", "%d-%b-%Y", "%b %d, %Y", "%d %b %Y"):
         try:
             return datetime.strptime(text, fmt)
         except ValueError:
@@ -277,8 +319,170 @@ def _to_datetime(value):
     raise ValueError(f"'{text}' is not a recognisable date")
 
 
+def analyse_date_order(values, chosen="AUTO"):
+    """Work out which way round the file's day/month text dates are.
+
+    Client decision 2026-12-08 (UAT gap review G6): detect it, and ask
+    on the preview when the file cannot tell. Evidence is any text date
+    that can only be read one way -- 25/04/2026 is Day/Month, 04/25/2026
+    is Month/Day. ISO dates and real Excel date cells carry no
+    ambiguity and are not evidence either way.
+
+    Returns {"detected", "used", "needs_choice", "chosen"} and a list of
+    findings for the preview.
+    """
+    dmy = mdy = ambiguous = excel_cells = 0
+    text_with_day_over_12_first = 0
+    for value in values:
+        if isinstance(value, datetime):
+            excel_cells += 1
+            continue
+        if value is None:
+            continue
+        m = _SLASH_DATE.match(str(value))
+        if not m:
+            continue
+        a, b = int(m.group(1)), int(m.group(2))
+        if a > 12 and b <= 12:
+            dmy += 1
+        elif b > 12 and a <= 12:
+            mdy += 1
+            text_with_day_over_12_first += 0
+        elif a <= 12 and b <= 12:
+            ambiguous += 1
+    detected = None
+    mixed = dmy > 0 and mdy > 0
+    if not mixed:
+        detected = "DMY" if dmy else ("MDY" if mdy else None)
+    chosen = (chosen or "AUTO").upper()
+    explicit = chosen in DATE_ORDERS
+    used = chosen if explicit else (detected or "MDY")
+    needs_choice = (not explicit and ambiguous > 0
+                    and (detected is None))
+    findings = []
+    if mixed:
+        findings.append({
+            "code": "DATE_ORDER_MIXED", "level": "error",
+            "message": (f"The dates use both orders: {dmy} can only be "
+                        f"Day/Month and {mdy} can only be Month/Day. Fix "
+                        f"the date column so every row uses one format, "
+                        f"then upload again.")})
+    elif needs_choice:
+        findings.append({
+            "code": "DATE_ORDER_AMBIGUOUS", "level": "warning",
+            "message": (f"{ambiguous} date(s) such as 03/04 could be "
+                        f"either Day/Month or Month/Day, and nothing in "
+                        f"the file shows which. Choose the order before "
+                        f"importing.")})
+    elif detected and not explicit:
+        findings.append({
+            "code": "DATE_ORDER_DETECTED", "level": "info",
+            "message": (f"Dates read as "
+                        f"{DATE_ORDER_LABEL[detected]} (detected from the "
+                        f"file).")})
+    elif explicit and detected and detected != chosen:
+        findings.append({
+            "code": "DATE_ORDER_CONTRADICTED", "level": "error",
+            "message": (f"You chose {DATE_ORDER_LABEL[chosen]}, but the "
+                        f"file has dates that can only be "
+                        f"{DATE_ORDER_LABEL[detected]}.")})
+    if excel_cells and (dmy or mdy or ambiguous):
+        findings.append({
+            "code": "DATE_EXCEL_MIXED", "level": "warning",
+            "message": (f"{excel_cells} date(s) are stored as Excel dates "
+                        f"and the rest as text. This usually means Excel "
+                        f"converted part of the column using the wrong "
+                        f"day/month order. Check those rows, or save the "
+                        f"date column as text and upload again.")})
+    return ({"detected": detected, "used": used, "chosen": chosen,
+             "needs_choice": needs_choice, "mixed": mixed}, findings)
+
+
+# ── duplicate rule (FUEL_DUPLICATE_MATCH) ─────────────────────────────────
+DUPLICATE_FIELDS = ("DATETIME", "DATE", "REFERENCE", "LITRES", "AMOUNT",
+                    "CARD", "STATION")
+DEFAULT_DUPLICATE_MATCH = "DATETIME,REFERENCE,LITRES,AMOUNT"
+
+
+def duplicate_rule():
+    """The fields that make two fills of the same vehicle "the same".
+    A System Parameter (client decision 2026-12-08, UAT gap review G5):
+    the old rule was hard-coded as vehicle + date/time + reference, which
+    collapsed two real fills on a date-only, reference-less statement.
+    Unknown names are ignored; an empty or all-unknown value falls back
+    to the default rather than matching every fill of a vehicle."""
+    from app.modules.system_admin.services.system_parameter_service import (
+        SystemParameterService)
+    raw = SystemParameterService().get("FUEL_DUPLICATE_MATCH",
+                                       DEFAULT_DUPLICATE_MATCH) or ""
+    fields = [f.strip().upper() for f in str(raw).split(",")]
+    fields = [f for f in fields if f in DUPLICATE_FIELDS]
+    if "DATETIME" in fields and "DATE" in fields:
+        fields.remove("DATE")
+    if not fields:
+        fields = DEFAULT_DUPLICATE_MATCH.split(",")
+    return fields
+
+
+def _dup_key(fields, r):
+    parts = [r["vehicle"].id]
+    for f in fields:
+        parts.append({
+            "DATETIME": r["when"], "DATE": r["when"].date() if r["when"] else None,
+            "REFERENCE": r["reference"],
+            "LITRES": Decimal(r["litres"]).normalize() if r["litres"] is not None else None,
+            "AMOUNT": Decimal(r["amount"]).normalize() if r["amount"] is not None else None,
+            "CARD": r["card"].id if r["card"] else None,
+            "STATION": (str(r["station"]).strip().upper()
+                        if r["station"] else None),
+        }[f])
+    return tuple(parts)
+
+
+def _existing_duplicate(fields, r):
+    from datetime import timedelta
+    from app.modules.transactions.fuel.models import FuelTransaction
+    q = FuelTransaction.query.filter_by(vehicle_id=r["vehicle"].id)
+    for f in fields:
+        if f == "DATETIME":
+            q = q.filter(FuelTransaction.transaction_date == r["when"])
+        elif f == "DATE":
+            start = r["when"].replace(hour=0, minute=0, second=0,
+                                      microsecond=0)
+            q = q.filter(FuelTransaction.transaction_date >= start,
+                         FuelTransaction.transaction_date
+                         < start + timedelta(days=1))
+        elif f == "REFERENCE":
+            q = q.filter(FuelTransaction.reference_number == r["reference"]
+                         if r["reference"] else
+                         FuelTransaction.reference_number.is_(None))
+        elif f == "LITRES":
+            q = q.filter(FuelTransaction.litres == r["litres"])
+        elif f == "AMOUNT":
+            q = q.filter(FuelTransaction.total_amount == r["amount"])
+        elif f == "CARD":
+            q = q.filter(FuelTransaction.fuel_card_id == (
+                r["card"].id if r["card"] else None)) if r["card"] else \
+                q.filter(FuelTransaction.fuel_card_id.is_(None))
+        elif f == "STATION":
+            station = str(r["station"]).strip() if r["station"] else None
+            q = q.filter(FuelTransaction.station == station) if station \
+                else q.filter(FuelTransaction.station.is_(None))
+    return q.first() is not None
+
+
+_FIELD_WORDS = {"DATETIME": "date and time", "DATE": "date",
+                "REFERENCE": "reference", "LITRES": "litres",
+                "AMOUNT": "amount", "CARD": "card", "STATION": "station"}
+
+
+def _rule_words(fields):
+    return "same vehicle, " + ", ".join(_FIELD_WORDS[f] for f in fields)
+
+
 def import_fuel(file_stream, dry_run: bool = True, filename: str = None,
-                user_id: int = None) -> dict:
+                user_id: int = None, remove_duplicates: bool = True,
+                date_order: str = "AUTO") -> dict:
     """Load a fuel statement -- per-row validation, then a single
     commit decision for the whole file.
 
@@ -297,6 +501,17 @@ def import_fuel(file_stream, dry_run: bool = True, filename: str = None,
     Either way, every row's problems are collected up front (same as a
     dry-run preview) so the result always carries a clear, specific
     summary of what went wrong -- not just "nothing happened".
+
+    remove_duplicates (the upload's "Remove duplicates" option, ON by
+    default -- client decision 2026-12-08): a row matching an earlier row
+    of the file, or a fill already saved, under the FUEL_DUPLICATE_MATCH
+    rule is left out and listed. Off, such rows are still listed but
+    imported -- for a statement whose repeated rows are genuine.
+
+    date_order: "AUTO" (detect from the file), "MDY" or "DMY". A file
+    whose day/month dates are all ambiguous is not committed on a guess:
+    the preview reports DATE_ORDER_AMBIGUOUS and the commit is refused
+    until an order is chosen. See analyse_date_order().
 
     Every row actually created is stamped with the same
     import_batch_id, the original filename, who imported it, and when
@@ -334,6 +549,24 @@ def import_fuel(file_stream, dry_run: bool = True, filename: str = None,
             "The file needs either a plate/vehicle column or a card number "
             "column, so each fill can be matched to a vehicle.")
 
+    date_index = mapping["transaction_date"]
+    date_info, findings = analyse_date_order(
+        [row[date_index] for row in data_rows
+         if row is not None and date_index < len(row)], date_order)
+    if not dry_run:
+        if date_info["mixed"] and date_info["chosen"] not in DATE_ORDERS:
+            raise ValueError(
+                "The date column uses both Day/Month and Month/Day. Fix "
+                "the file so every row uses one format, then upload "
+                "again.")
+        if date_info["needs_choice"]:
+            raise ValueError(
+                "The dates in this file could be Day/Month or "
+                "Month/Day. Choose the order on the preview, then "
+                "import.")
+    order = date_info["used"]
+    dup_fields = duplicate_rule()
+
     vehicles = {}
     for v in Vehicle.query.all():
         for key in (v.plate_number, v.conduction_number):
@@ -342,11 +575,18 @@ def import_fuel(file_stream, dry_run: bool = True, filename: str = None,
     cards = {_norm(c.card_number): c for c in FuelCard.query.all()
             if c.card_number}
 
-    stats = {"total_rows": 0, "created": 0, "skipped": 0, "errors": []}
+    stats = {"total_rows": 0, "created": 0, "skipped": 0, "errors": [],
+             "duplicates": 0, "findings": findings, "date_order": date_info,
+             "duplicate_rule": dup_fields,
+             "remove_duplicates": bool(remove_duplicates)}
     validator = OdometerValidationService()
     analytics = FuelAnalyticsService()
     ready_rows = []          # rows that passed validation, not yet saved
-    seen_in_file = set()     # (vehicle_id, when, reference) within THIS file
+    seen_in_file = {}        # duplicate key -> first row number, THIS file
+    hard_seen = {}           # the table's own unique key -> row, THIS file
+
+    def hard_key(r):
+        return (r["vehicle"].id, r["when"], r["reference"])
 
     for row_number, row in enumerate(data_rows, start=2):
         if row is None or all(_norm(v) == "" for v in row):
@@ -376,7 +616,7 @@ def import_fuel(file_stream, dry_run: bool = True, filename: str = None,
                 f"no vehicle matches '{get('plate_number') or get('card_number')}'")
 
         try:
-            when = _to_datetime(get("transaction_date"))
+            when = _to_datetime(get("transaction_date"), order)
         except ValueError as exc:
             errors.append(f"transaction_date: {exc}")
             when = None
@@ -424,19 +664,60 @@ def import_fuel(file_stream, dry_run: bool = True, filename: str = None,
         if price is None and litres and amount:
             price = round(amount / litres, 4)
 
-        dup_key = (vehicle.id, when, reference)
-        already_in_db = FuelTransaction.query.filter_by(
-            vehicle_id=vehicle.id, transaction_date=when,
-            reference_number=reference).first() is not None
-        if already_in_db or dup_key in seen_in_file:
+        candidate = {"vehicle": vehicle, "card": card, "when": when,
+                     "station": get("station"), "litres": litres,
+                     "amount": amount, "reference": reference}
+        dup_key = _dup_key(dup_fields, candidate)
+        first_row = seen_in_file.get(dup_key)
+        in_db = first_row is None and _existing_duplicate(dup_fields,
+                                                          candidate)
+        # The database floor: the fuel table's unique key (vehicle,
+        # date/time, reference) has guarded re-imports since the module
+        # shipped, and no rule or upload option can override it. A row
+        # that would break it is reported here; attempting it would fail
+        # the whole commit. Rows with no reference never collide (NULLs
+        # differ).
+        if reference is not None and (
+                hard_key(candidate) in hard_seen
+                or FuelTransaction.query.filter_by(
+                    vehicle_id=vehicle.id, transaction_date=when,
+                    reference_number=reference).first() is not None):
+            if first_row is not None or in_db:
+                stats["duplicates"] += 1
             stats["skipped"] += 1
             stats["errors"].append({
                 "row": row_number, "identifier": vehicle.plate_number,
-                "problems": ["already imported (same vehicle, date and "
-                            "reference) — skipped to avoid double-counting"],
+                "problems": [
+                    (f"same as row {hard_seen[hard_key(candidate)]}"
+                     if hard_key(candidate) in hard_seen
+                     else "already imported")
+                    + " -- a fill with the same vehicle, date/time and "
+                      "reference cannot be stored twice"
+                    + ("" if remove_duplicates else
+                       ", even with Remove duplicates off")],
                 "type": "duplicate"})
             continue
-        seen_in_file.add(dup_key)
+        if first_row is not None or in_db:
+            stats["duplicates"] += 1
+            where = (f"same as row {first_row}" if first_row is not None
+                     else "already imported")
+            if remove_duplicates:
+                stats["skipped"] += 1
+                stats["errors"].append({
+                    "row": row_number, "identifier": vehicle.plate_number,
+                    "problems": [f"{where} ({_rule_words(dup_fields)}) -- "
+                                 f"left out by Remove duplicates"],
+                    "type": "duplicate"})
+                continue
+            stats["errors"].append({
+                "row": row_number, "identifier": vehicle.plate_number,
+                "problems": [f"{where} ({_rule_words(dup_fields)}) -- "
+                             f"imported anyway, Remove duplicates is off"],
+                "type": "duplicate"})
+        else:
+            seen_in_file[dup_key] = row_number
+        if reference is not None:
+            hard_seen.setdefault(hard_key(candidate), row_number)
 
         ready_rows.append({
             "row_number": row_number, "vehicle": vehicle, "card": card,

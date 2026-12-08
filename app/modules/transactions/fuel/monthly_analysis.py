@@ -46,13 +46,14 @@ class FuelMonthlyAnalysisService:
                                 department_id=None,
                                 vehicle_type_id=None, plate=None, user=None):
         from app.modules.master_data.vehicle.models import Vehicle
-        from app.modules.transactions.fuel.analytics import fuel_scope_ids
+        from app.modules.transactions.fuel.analytics import (
+            fuel_scope_ids, fuel_vehicle_clause)
 
         q = Vehicle.query.filter(Vehicle.is_active.is_(True),
                                 Vehicle.status != "DISPOSED")
         scope_ids = fuel_scope_ids(user, branch_id)
         if scope_ids is not None:
-            q = q.filter(Vehicle.branch_id.in_(scope_ids))
+            q = q.filter(fuel_vehicle_clause(scope_ids))
         if company_id:
             # 2026-11-02: the Company twin of branch_id, same as the
             # transaction list/export -- resolved through the vehicle's

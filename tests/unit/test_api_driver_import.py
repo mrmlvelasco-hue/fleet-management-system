@@ -396,7 +396,7 @@ def test_template_download_accepts_a_company_id_and_scopes_branch_codes(
     # the separate "Valid Department codes" section intentionally
     # lists every department together with its own branch's code, for
     # context, and is not part of this Company-scoping change.
-    branch_section = refs.split("Valid Branch codes:")[1].split(
+    branch_section = refs.split("Valid Branch codes")[1].split(
         "Valid Department codes")[0]
     assert "BR-DIAPI-A" in branch_section
     assert "BR-DIMUN" not in branch_section.split()

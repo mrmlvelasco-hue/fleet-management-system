@@ -85,10 +85,19 @@ def drv_env(db):
     _company = OrgCompanyService().create(
         short_name="Excellence", region_id=_region.id,
         area_district_id=_area.id)
+    # Cebu is its own Company row (Company rows are per location). Since
+    # 2026-12-08 a Branch scope reaches its Branch's whole Company, so
+    # two branches mapped to ONE row would see each other's drivers --
+    # see test_branches_of_one_company_share_access below.
+    _area_cebu = AreaDistrictService().create(
+        code="CEB-DRV", name="Cebu", region_id=_region.id)
+    _company_cebu = OrgCompanyService().create(
+        short_name="Excellence", region_id=_region.id,
+        area_district_id=_area_cebu.id)
     manila = BranchService().create(code="BR-DM", name="Manila",
                                     company_id=_company.id)
     cebu = BranchService().create(code="BR-DC", name="Cebu",
-                                  company_id=_company.id)
+                                  company_id=_company_cebu.id)
     db.session.commit()
 
     _driver(db, "EMP-001", "Juan", "Dela Cruz", branch_id=manila.id,
@@ -362,6 +371,27 @@ def test_summary_respects_org_scope(db, client, drv_env):
     # EMP-002 (Cebu, the expired one) is out of scope.
     assert body["total"] == 2
     assert body["license_expired"] == 0
+
+
+def test_branches_of_one_company_share_access(db, client, drv_env):
+    """Client decision 2026-12-08: a Branch scope is access to its
+    Branch's Company. A second branch mapped to the SAME Company row is
+    therefore inside it."""
+    from app.modules.user_management.org_scope_service import (
+        UserOrgScopeService)
+    manila_co = drv_env["manila"].company_id
+    other = BranchService().create(code="BR-DM2", name="Manila 2",
+                                   company_id=manila_co)
+    db.session.commit()
+    _driver(db, "EMP-009", "Lito", "Cruz", branch_id=other.id,
+            license_number="N09-9999", license_type="PROFESSIONAL",
+            license_expiry=date.today() + timedelta(days=365))
+    UserOrgScopeService().assign(drv_env["user"].id, scope_type="BRANCH",
+                                 branch_id=drv_env["manila"].id)
+    db.session.commit()
+    _status, body = _get(client, "/api/v1/drivers", _token(client))
+    numbers = {d["employee_number"] for d in body["items"]}
+    assert "EMP-009" in numbers and "EMP-002" not in numbers
 
 
 def test_summary_requires_driver_view(db, client, drv_env):

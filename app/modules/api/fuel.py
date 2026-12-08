@@ -89,6 +89,9 @@ def _stats_json(stats):
             "row": e.get("row"),
             "identifier": e.get("identifier"),
             "problems": e.get("problems") or [],
+            # "duplicate" rows are listed apart from real errors on the
+            # preview (they never block an all-or-nothing import).
+            "type": e.get("type") or "error",
         })
     out["errors"] = errors
     return out
@@ -99,7 +102,7 @@ def _stats_json(stats):
 def list_fuel(api_user):
     from app.modules.transactions.fuel.models import FuelTransaction
     from app.modules.transactions.fuel.analytics import (
-        FuelAnalyticsService, fuel_scope_ids)
+        FuelAnalyticsService, fuel_scope_ids, fuel_vehicle_clause)
     from app.modules.master_data.vehicle.models import Vehicle
 
     from datetime import datetime, timedelta
@@ -135,7 +138,7 @@ def list_fuel(api_user):
     if scope_ids is not None or vehicle_status or company_id or plate or conduction_number:
         q = q.join(Vehicle, Vehicle.id == FuelTransaction.vehicle_id)
         if scope_ids is not None:
-            q = q.filter(Vehicle.branch_id.in_(scope_ids))
+            q = q.filter(fuel_vehicle_clause(scope_ids))
         if vehicle_status:
             q = q.filter(Vehicle.status == vehicle_status)
         if company_id:
@@ -357,7 +360,8 @@ def fuel_export(api_user):
 
     from app.modules.transactions.fuel.models import FuelTransaction
     from app.modules.transactions.fuel.import_export import export_fuel
-    from app.modules.transactions.fuel.analytics import fuel_scope_ids
+    from app.modules.transactions.fuel.analytics import (
+        fuel_scope_ids, fuel_vehicle_clause)
     from app.modules.master_data.vehicle.models import Vehicle
 
     q = FuelTransaction.query
@@ -371,7 +375,7 @@ def fuel_export(api_user):
         # exactly as it narrows the list.
         q = q.join(Vehicle, Vehicle.id == FuelTransaction.vehicle_id)
         if scope_ids is not None:
-            q = q.filter(Vehicle.branch_id.in_(scope_ids))
+            q = q.filter(fuel_vehicle_clause(scope_ids))
         if company_id:
             from app.core.company_resolution import company_filter
             q = q.filter(company_filter(Vehicle, company_id))
@@ -548,10 +552,20 @@ def fuel_import(api_user):
         return jsonify({"error": "validation",
                         "message": "Choose a file to upload."}), 400
     commit = request.form.get("commit") == "1"
+    # Upload options (2026-12-08): Remove duplicates is ON unless the
+    # form says "0"; date_order is AUTO unless the user picked one on the
+    # preview.
+    remove_duplicates = request.form.get("remove_duplicates", "1") != "0"
+    date_order = (request.form.get("date_order") or "AUTO").upper()
+    if date_order not in ("AUTO", "MDY", "DMY"):
+        return jsonify({"error": "validation",
+                        "message": "date_order must be AUTO, MDY or DMY.",
+                        "field": "date_order"}), 400
     try:
         stats = import_fuel(
             uploaded.stream, dry_run=not commit,
-            filename=uploaded.filename, user_id=api_user.id)
+            filename=uploaded.filename, user_id=api_user.id,
+            remove_duplicates=remove_duplicates, date_order=date_order)
     except ValueError as exc:
         return jsonify({"error": "validation", "message": str(exc)}), 400
     except Exception as exc:

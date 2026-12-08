@@ -481,7 +481,11 @@ class BaseTransactionService:
         from app.modules.user_management.org_scope_service import (
             UserOrgScopeService)
         branch_id = self._infer_branch_id(record)
-        return UserOrgScopeService().covers(user.id, branch_id=branch_id)
+        company_id = self._infer_effective_company_id(record)
+        # The Company as well as the Branch (2026-12-08), the same rule
+        # as _apply_visibility_filter -- one document, one answer.
+        return UserOrgScopeService().covers(user.id, branch_id=branch_id,
+                                            company_id=company_id)
 
     def _is_comment_participant(self, record, user) -> bool:
         from app.core.comments.models import DocumentComment
@@ -591,6 +595,16 @@ class BaseTransactionService:
         branch_clause = self._branch_scope_clause(branch_ids, bu_ids)
         if branch_clause is not None:
             clauses.append(branch_clause)
+
+        # Company-level access (2026-12-08): the Company rows the scope
+        # reaches -- ORG_COMPANY / ORG_REGION / ORG_AREA_DISTRICT, and a
+        # BRANCH scope's own Company. Branch alone missed every vehicle
+        # filed under a Company with no Branch, and ignored the ORG_*
+        # scopes entirely.
+        company_ids = UserOrgScopeService().allowed_company_ids(user.id)
+        company_clause = self._company_reach_clause(company_ids)
+        if company_clause is not None:
+            clauses.append(company_clause)
 
         # A record whose branch can't be inferred at all has no org
         # context to restrict on, and _visible_to treated that as
@@ -792,6 +806,56 @@ class BaseTransactionService:
         if not parts:
             return None
         return or_(*parts)
+
+    def _company_reach_clause(self, company_ids):
+        """SQL for "this document belongs to one of these Company ROWS"
+        -- an ACCESS boundary, so exact rows (unlike the whole-company
+        _company_scope_clause filter below). Walks the same attributes
+        as _infer_effective_company_id: the document's own company_id,
+        its vehicle's effective Company, its department's."""
+        if not company_ids:
+            return None
+        from sqlalchemy import or_
+        from app.modules.master_data.vehicle.models import Vehicle
+        from app.modules.user_management.org_scope_service import (
+            _vehicle_reach_clause)
+        ids = list(company_ids)
+        parts = []
+        if hasattr(self.model, "company_id"):
+            parts.append(self.model.company_id.in_(ids))
+        if hasattr(self.model, "vehicle_id"):
+            parts.append(self.model.vehicle_id.in_(
+                db.session.query(Vehicle.id).filter(
+                    _vehicle_reach_clause(Vehicle, [], ids))))
+        if hasattr(self.model, "department_id"):
+            from app.modules.master_data.org.models import Branch, Department
+            parts.append(self.model.department_id.in_(
+                db.session.query(Department.id).filter(or_(
+                    Department.company_id.in_(ids),
+                    db.and_(Department.company_id.is_(None),
+                            Department.branch_id.in_(
+                                db.session.query(Branch.id).filter(
+                                    Branch.company_id.in_(ids))))))))
+        return or_(*parts) if parts else None
+
+    def _infer_effective_company_id(self, record):
+        """The Company row a document belongs to, for an access check:
+        its vehicle's effective Company (own, else its Branch's), else
+        its own company_id, else its department's. None = no Company
+        context."""
+        from app.core.company_resolution import effective_company_id
+        vehicle = getattr(record, "vehicle", None)
+        if vehicle is not None:
+            cid = effective_company_id(vehicle)
+            if cid is not None:
+                return cid
+        own = getattr(record, "company_id", None)
+        if own is not None:
+            return own
+        department = getattr(record, "department", None)
+        if department is not None:
+            return effective_company_id(department)
+        return None
 
     def _company_scope_clause(self, company_id):
         """SQL for "this document belongs to Company X".

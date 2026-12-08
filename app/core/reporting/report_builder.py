@@ -216,12 +216,13 @@ def _fuel_scope(query, ctx, user):
     """Same rule as the Fuel list (fuel_scope_ids): through the vehicle's
     branch."""
     from app.modules.master_data.vehicle.models import Vehicle
-    from app.modules.transactions.fuel.analytics import fuel_scope_ids
+    from app.modules.transactions.fuel.analytics import (
+        fuel_scope_ids, fuel_vehicle_clause)
     ids = fuel_scope_ids(user)
     if ids is None:
         return query
     return query.filter(ctx.base.vehicle_id.in_(
-        select(Vehicle.id).where(Vehicle.branch_id.in_(ids))))
+        select(Vehicle.id).where(fuel_vehicle_clause(ids))))
 
 
 # ── model paths ──────────────────────────────────────────────────────────
