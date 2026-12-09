@@ -440,6 +440,24 @@ def deactivate_user(api_user, uid):
     return jsonify({"ok": True})
 
 
+@bp.route("/admin/users/<int:uid>/activate", methods=["POST"])
+@api_auth_required("user.delete")
+def activate_user(api_user, uid):
+    """Reinstate a deactivated account (2026-12-09). Deactivation had no
+    way back, so the user form's Active switch could only ever turn an
+    account off. Same permission and target guard as deactivate."""
+    from app.modules.user_management.models import User
+    from app.modules.user_management.service import UserService
+    target = db.session.get(User, uid)
+    if target is None:
+        return _not_found("User")
+    refused = _guard_target_user(api_user, target)
+    if refused:
+        return refused
+    u = UserService().activate_user(uid)
+    return jsonify(_user_json(u))
+
+
 @bp.route("/admin/users/<int:uid>/unlock", methods=["POST"])
 @api_auth_required("user.update")
 def unlock_user(api_user, uid):

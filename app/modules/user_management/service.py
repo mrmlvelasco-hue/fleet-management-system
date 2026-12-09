@@ -99,6 +99,15 @@ class UserService:
     def deactivate_user(self, user_id):
         self.users.soft_delete(user_id)
 
+    def activate_user(self, user_id):
+        """Undo deactivate_user(). Returns the user, or None."""
+        user = self.users.get_by_id(user_id, include_inactive=True)
+        if user is None:
+            return None
+        user.is_active = True
+        db.session.commit()
+        return user
+
     def unlock_user(self, user_id):
         """Clear a lockout without touching the password -- the person
         may remember their correct password perfectly well and simply
