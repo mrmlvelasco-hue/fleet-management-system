@@ -97,7 +97,11 @@ class UserService:
         return user
 
     def deactivate_user(self, user_id):
+        # soft_delete() only flushes -- every other caller in the
+        # codebase commits right after it; this one didn't, so the
+        # deactivation never survived past the request (2026-12-09).
         self.users.soft_delete(user_id)
+        db.session.commit()
 
     def activate_user(self, user_id):
         """Undo deactivate_user(). Returns the user, or None."""

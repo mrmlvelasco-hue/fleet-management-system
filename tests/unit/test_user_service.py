@@ -83,3 +83,25 @@ def test_deactivated_role_assignment_is_retained_on_unrelated_user_update(db):
     db.session.refresh(user)
     assert [r.name for r in user.roles] == ["Inspector"]
     assert user.email == "ramon2@example.com"
+
+
+def test_deactivate_user_commits_so_it_survives_a_rollback(db):
+    """Regression (2026-12-09): UserService.deactivate_user() called
+    soft_delete(), which only flushes -- every other soft_delete() caller
+    in the codebase (RoleService.delete_role, document type/numbering
+    scheme deactivate, approval path/matrix deactivate) follows it with
+    its own db.session.commit(). Without that commit here, the change
+    lived only in the request's still-open transaction: it looked
+    correct to anything reading through that same session (including
+    the old version of this very test, which never caught it), but
+    Flask-SQLAlchemy's end-of-request session.remove() discarded it
+    before it reached the row -- so the user never actually left Active
+    in the database. A rollback distinguishes a flush from a commit:
+    a flush is undone by it, a commit is not.
+    """
+    svc = UserService()
+    u = svc.create_user(username="deactivated_commit_check",
+                        email="dcc@example.com", password="x" * 8)
+    svc.deactivate_user(u.id)
+    db.session.rollback()
+    assert db.session.get(User, u.id).is_active is False

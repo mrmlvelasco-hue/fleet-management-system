@@ -40,7 +40,11 @@ def test_deactivate_then_activate_round_trip(db, client):
     hdr = _hdr(client, "boss")
     r = client.post(f"/api/v1/admin/users/{target.id}/deactivate", headers=hdr)
     assert r.status_code == 200
-    _db.session.expire_all()
+    # A rollback here distinguishes a real commit from a flush still
+    # sitting in the test's own open transaction: expire_all() alone
+    # re-reads through the same connection and would pass either way
+    # (2026-12-09 regression: deactivate_user flushed but never committed).
+    _db.session.rollback()
     assert _db.session.get(User, target.id).is_active is False
     r = client.post(f"/api/v1/admin/users/{target.id}/activate", headers=hdr)
     assert r.status_code == 200, r.get_data(as_text=True)
