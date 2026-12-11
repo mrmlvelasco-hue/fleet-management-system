@@ -7,12 +7,34 @@ validates approver eligibility, records every action, and emits events that
 the Notification Engine (Phase 1c) subscribes to. No approval logic ever
 lives inside business modules.
 """
+import contextvars
+from contextlib import contextmanager
+
 from app.extensions import db
 from app.core.approval.models import ApprovalInstance, ApprovalAction, ApprovalTask
 from app.core.approval.task_service import ApprovalTaskService
 from app.modules.approval_config.service import ApprovalMatrixService
 from app.modules.document_config.repository import DocumentTypeRepository
 from app.modules.user_management.org_scope_service import UserOrgScopeService
+
+
+#: Channel of the decision being recorded (ApprovalAction.source). None
+#: means "the FMS screens" -- the default for every existing caller, so
+#: nothing that does not opt in changes. The email-approval path wraps
+#: its call to the module's own approve/reject/return in
+#: ``with approval_source("EMAIL"):`` rather than every module service
+#: growing a new argument just to pass it through.
+_approval_source = contextvars.ContextVar("fms_approval_source",
+                                          default=None)
+
+
+@contextmanager
+def approval_source(source):
+    token = _approval_source.set(source)
+    try:
+        yield
+    finally:
+        _approval_source.reset(token)
 
 
 class NotEligibleApproverError(Exception):
@@ -167,8 +189,27 @@ class ApprovalEngine:
     def _record(self, instance, action, user, remarks=None) -> None:
         db.session.add(ApprovalAction(
             instance_id=instance.id, level_number=instance.current_level,
-            action=action, acted_by=user.id, remarks=remarks))
+            action=action, acted_by=user.id, remarks=remarks,
+            source=_approval_source.get()))
         db.session.flush()
+
+    def _lock(self, instance) -> None:
+        """Re-read the instance under a row lock before deciding on it.
+
+        Without this, two decisions on the same level arriving together
+        (a double-click, a browser retry, two people in the same approver
+        role, or an email confirmation racing the web screen) each read
+        status=PENDING from their own snapshot and BOTH recorded an
+        action. With SELECT ... FOR UPDATE the second waits for the first
+        to commit, then sees the instance has moved on and is refused by
+        _require_status/_check_eligible like any stale request.
+
+        SQLite (tests, demo) does not render FOR UPDATE; it serialises
+        writers at the database level instead, so this is a plain
+        refresh there.
+        """
+        if instance is not None and instance.id is not None:
+            db.session.refresh(instance, with_for_update=True)
 
     def _require_status(self, instance, *allowed) -> None:
         if instance.status not in allowed:
@@ -289,6 +330,7 @@ class ApprovalEngine:
         return instance
 
     def approve(self, instance, user, remarks=None) -> ApprovalInstance:
+        self._lock(instance)
         self._require_status(instance, "PENDING")
         self._check_eligible(instance, user)
         self._record(instance, "APPROVE", user, remarks)
@@ -309,6 +351,7 @@ class ApprovalEngine:
         return instance
 
     def reject(self, instance, user, remarks=None) -> ApprovalInstance:
+        self._lock(instance)
         self._require_status(instance, "PENDING")
         self._check_eligible(instance, user)
         self._record(instance, "REJECT", user, remarks)
@@ -319,6 +362,7 @@ class ApprovalEngine:
         return instance
 
     def return_document(self, instance, user, remarks=None) -> ApprovalInstance:
+        self._lock(instance)
         self._require_status(instance, "PENDING")
         self._check_eligible(instance, user)
         note = (remarks or "").strip()

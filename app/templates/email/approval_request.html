@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<title>Approval needed: {{ doc.document_number }}</title>
+{#- Email-client rules: tables for layout, inline styles, no scripts, no
+    external CSS, no web fonts required. The <style> block only adds the
+    narrow-screen stacking; every client that ignores it still gets a
+    readable single-width email. Every value below is autoescaped. -#}
+<style>
+  @media only screen and (max-width: 620px) {
+    .fms-wrap { width: 100% !important; }
+    .fms-pad { padding-left: 16px !important; padding-right: 16px !important; }
+    .fms-col { display: block !important; width: 100% !important; border-left: 0 !important; padding-left: 0 !important; }
+    .fms-btn { display: block !important; width: auto !important; margin: 0 0 10px 0 !important; box-sizing: border-box !important; }
+    .fms-btn-cell { display: block !important; width: 100% !important; padding: 0 !important; }
+    .fms-hide-sm { display: none !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background:#f1f4f9;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2937;">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{{ doc.type_label }} {{ doc.document_number }} is awaiting your approval.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f4f9" style="background:#f1f4f9;">
+<tr><td align="center" style="padding:24px 8px;">
+<table role="presentation" class="fms-wrap" width="640" cellpadding="0" cellspacing="0" border="0" style="width:640px;max-width:640px;background:#ffffff;border:1px solid #dbe3ee;border-radius:10px;overflow:hidden;">
+
+  {# ── Header band ─────────────────────────────────────────────── #}
+  <tr><td bgcolor="#0b2a5b" style="background:#0b2a5b;background-image:linear-gradient(100deg,#0b2a5b 0%,#123a7a 70%,#1d63d8 100%);padding:18px 28px;" class="fms-pad">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td style="font-family:Arial Black,Arial,Helvetica,sans-serif;font-size:30px;font-weight:900;font-style:italic;letter-spacing:1px;color:#ffffff;line-height:1;padding-right:16px;border-right:1px solid #5d7bb0;">FMS</td>
+      <td style="padding-left:16px;font-size:19px;font-weight:700;color:#ffffff;letter-spacing:.3px;">Fleet Management System</td>
+    </tr></table>
+  </td></tr>
+
+  {# ── Greeting ───────────────────────────────────────────────── #}
+  <tr><td class="fms-pad" style="padding:22px 28px 8px 28px;">
+    <p style="margin:0 0 4px 0;font-size:18px;font-weight:700;color:#111827;">Hello {{ recipient_name }},</p>
+    <p style="margin:0;font-size:15px;color:#374151;">A document has been submitted and is now awaiting your approval{% if doc.level_label %} ({{ doc.level_label }}){% endif %}.</p>
+  </td></tr>
+
+  {# ── Document card ──────────────────────────────────────────── #}
+  <tr><td class="fms-pad" style="padding:14px 28px 0 28px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #dbe3ee;border-radius:8px;">
+      <tr><td bgcolor="#eef3fb" style="background:#eef3fb;padding:14px 18px;border-bottom:1px solid #dbe3ee;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+          <td width="40" valign="middle" class="fms-hide-sm" style="font-size:30px;line-height:1;color:#1d4ed8;">&#128196;</td>
+          <td valign="middle" style="padding-left:6px;">
+            <div style="font-size:18px;font-weight:700;color:#0f172a;">{{ doc.type_label }}{% if doc.type_code %} ({{ doc.type_code }}){% endif %}</div>
+            <div style="font-size:15px;font-weight:700;color:#1f2937;margin-top:2px;">{{ doc.document_number }}</div>
+          </td>
+          <td align="right" valign="middle">
+            <span style="display:inline-block;background:#fff3cd;color:#a15c00;border:1px solid #f5d58a;border-radius:999px;padding:6px 14px;font-size:14px;font-weight:700;white-space:nowrap;">{{ doc.status_label }}</span>
+          </td>
+        </tr></table>
+      </td></tr>
+
+      <tr><td style="padding:12px 18px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+          <td class="fms-col" width="50%" valign="top" style="padding-right:12px;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;">
+              <tr><td style="padding:3px 10px 3px 0;color:#4b5563;white-space:nowrap;">Document Type</td><td style="padding:3px 6px;">:</td><td style="padding:3px 0;">{{ doc.type_label }}</td></tr>
+              <tr><td style="padding:3px 10px 3px 0;color:#4b5563;white-space:nowrap;">Document No.</td><td style="padding:3px 6px;">:</td><td style="padding:3px 0;">{{ doc.document_number }}</td></tr>
+              <tr><td style="padding:3px 10px 3px 0;color:#4b5563;white-space:nowrap;">Status</td><td style="padding:3px 6px;">:</td><td style="padding:3px 0;"><span style="background:#fff3cd;color:#a15c00;border-radius:999px;padding:2px 9px;font-weight:600;white-space:nowrap;">{{ doc.status_label }}</span></td></tr>
+              {% if doc.requested_by %}<tr><td style="padding:3px 10px 3px 0;color:#4b5563;white-space:nowrap;">Requested By</td><td style="padding:3px 6px;">:</td><td style="padding:3px 0;">{{ doc.requested_by }}</td></tr>{% endif %}
+            </table>
+          </td>
+          <td class="fms-col" width="50%" valign="top" style="padding-left:16px;border-left:1px solid #e5e7eb;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;">
+              {% if doc.department %}<tr><td style="padding:3px 10px 3px 0;color:#4b5563;white-space:nowrap;">Department</td><td style="padding:3px 6px;">:</td><td style="padding:3px 0;">{{ doc.department }}</td></tr>{% endif %}
+              {% if doc.date_submitted %}<tr><td style="padding:3px 10px 3px 0;color:#4b5563;white-space:nowrap;">Date Submitted</td><td style="padding:3px 6px;">:</td><td style="padding:3px 0;">{{ doc.date_submitted }}</td></tr>{% endif %}
+              <tr><td style="padding:3px 10px 3px 0;color:#4b5563;white-space:nowrap;">Approver</td><td style="padding:3px 6px;">:</td><td style="padding:3px 0;">{{ recipient_name }}</td></tr>
+              {% if doc.headline %}<tr><td style="padding:3px 10px 3px 0;color:#111827;font-weight:700;white-space:nowrap;">{{ doc.headline.label }}</td><td style="padding:3px 6px;font-weight:700;">:</td><td style="padding:3px 0;font-size:16px;font-weight:700;color:#111827;">{{ doc.headline.value }}</td></tr>{% endif %}
+            </table>
+          </td>
+        </tr></table>
+      </td></tr>
+    </table>
+  </td></tr>
+
+  {# ── Transaction details (type-specific label/value pairs) ──── #}
+  {% if doc.fields %}
+  <tr><td class="fms-pad" style="padding:14px 28px 0 28px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #dbe3ee;border-radius:8px;font-size:14px;">
+      <tr><td colspan="2" bgcolor="#dde8f8" style="background:#dde8f8;padding:9px 16px;font-size:16px;font-weight:700;color:#0f172a;border-radius:8px 8px 0 0;">Transaction Details</td></tr>
+      {% for f in doc.fields %}
+      <tr>
+        <td width="38%" valign="top" style="padding:7px 16px;color:#4b5563;border-top:1px solid #edf1f7;">{{ f.label }}</td>
+        <td valign="top" style="padding:7px 16px;color:#111827;border-top:1px solid #edf1f7;">{{ f.value }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </td></tr>
+  {% endif %}
+
+  {# ── Line items ─────────────────────────────────────────────── #}
+  {% if doc.table and doc.table.rows %}
+  <tr><td class="fms-pad" style="padding:14px 28px 0 28px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #dbe3ee;border-radius:8px;font-size:14px;border-collapse:separate;">
+      <tr><td colspan="{{ doc.table.columns|length }}" bgcolor="#dde8f8" style="background:#dde8f8;padding:9px 16px;font-size:16px;font-weight:700;color:#0f172a;border-radius:8px 8px 0 0;">{{ doc.table.title }}</td></tr>
+      <tr>
+        {% for c in doc.table.columns %}<td align="{{ c.align }}" style="padding:7px 16px;font-weight:700;background:#f3f6fb;border-top:1px solid #dbe3ee;{% if not loop.first %}border-left:1px solid #e5e7eb;{% endif %}">{{ c.label }}</td>{% endfor %}
+      </tr>
+      {% for row in doc.table.rows %}
+      <tr>
+        {% for cell in row %}<td align="{{ doc.table.columns[loop.index0].align }}" style="padding:7px 16px;border-top:1px solid #edf1f7;{% if not loop.first %}border-left:1px solid #edf1f7;{% endif %}">{{ cell }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </table>
+  </td></tr>
+  {% endif %}
+
+  {# ── Work scope / other lists ───────────────────────────────── #}
+  {% for lst in doc.lists %}
+  <tr><td class="fms-pad" style="padding:14px 28px 0 28px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #dbe3ee;border-radius:8px;font-size:14px;">
+      <tr><td bgcolor="#dde8f8" style="background:#dde8f8;padding:9px 16px;font-size:16px;font-weight:700;color:#0f172a;border-radius:8px 8px 0 0;">{{ lst.title }}</td></tr>
+      <tr><td style="padding:8px 16px 8px 16px;">
+        <ol style="margin:0;padding-left:20px;">{% for item in lst["items"] %}<li style="padding:2px 0;">{{ item }}</li>{% endfor %}</ol>
+      </td></tr>
+    </table>
+  </td></tr>
+  {% endfor %}
+
+  {# ── Remarks & supporting documents ─────────────────────────── #}
+  {% if doc.remarks or doc.attachments %}
+  <tr><td class="fms-pad" style="padding:14px 28px 0 28px;font-size:14px;">
+    {% if doc.remarks %}
+    <p style="margin:0 0 4px 0;font-weight:700;color:#0f172a;">Remarks</p>
+    <p style="margin:0 0 10px 0;color:#374151;white-space:pre-line;">{{ doc.remarks }}</p>
+    {% endif %}
+    {% if doc.attachments %}
+    <p style="margin:0 0 4px 0;font-weight:700;color:#0f172a;">Supporting Documents ({{ doc.attachments|length }})</p>
+    <ul style="margin:0 0 4px 0;padding-left:20px;color:#374151;">{% for name in doc.attachments %}<li>{{ name }}</li>{% endfor %}</ul>
+    <p style="margin:0;color:#6b7280;font-size:12px;">Open the document in FMS to view attachments.</p>
+    {% endif %}
+  </td></tr>
+  {% endif %}
+
+  {# ── Approval history ───────────────────────────────────────── #}
+  {% if doc.history %}
+  <tr><td class="fms-pad" style="padding:14px 28px 0 28px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #dbe3ee;border-radius:8px;font-size:13px;">
+      <tr><td colspan="3" bgcolor="#dde8f8" style="background:#dde8f8;padding:9px 16px;font-size:16px;font-weight:700;color:#0f172a;border-radius:8px 8px 0 0;">Approval History</td></tr>
+      {% for h in doc.history %}
+      <tr>
+        <td valign="top" style="padding:7px 16px;border-top:1px solid #edf1f7;white-space:nowrap;color:#4b5563;">Level {{ h.level }}</td>
+        <td valign="top" style="padding:7px 8px;border-top:1px solid #edf1f7;">{{ h.approver }}{% if h.by %}<br><span style="color:#6b7280;">{{ h.by }}{% if h.at %} &middot; {{ h.at }}{% endif %}</span>{% endif %}{% if h.remarks %}<br><span style="color:#6b7280;font-style:italic;">&ldquo;{{ h.remarks }}&rdquo;</span>{% endif %}</td>
+        <td valign="top" align="right" style="padding:7px 16px;border-top:1px solid #edf1f7;font-weight:600;white-space:nowrap;">{{ h.status }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </td></tr>
+  {% endif %}
+
+  {# ── Action buttons (bulletproof: table cells, not CSS buttons) ── #}
+  <tr><td class="fms-pad" align="center" style="padding:22px 28px 6px 28px;">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>
+      {% for a in actions %}
+      <td class="fms-btn-cell" align="center" style="padding:0 6px;" width="33%">
+        <a class="fms-btn" href="{{ a.url }}" target="_blank" rel="noopener" style="display:block;background:{{ a.color }};color:#ffffff;text-decoration:none;font-size:16px;font-weight:700;border-radius:6px;padding:13px 10px;mso-padding-alt:0;text-align:center;">{% if a.code == "APPROVE" %}&#10003;{% elif a.code == "REJECT" %}&#10005;{% else %}&#8630;{% endif %}&nbsp; {{ a.label }}</a>
+      </td>
+      {% endfor %}
+    </tr></table>
+  </td></tr>
+
+  {# ── Security notice ────────────────────────────────────────── #}
+  <tr><td class="fms-pad" style="padding:12px 28px 0 28px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef3fb" style="background:#eef3fb;border:1px solid #dbe3ee;border-radius:6px;"><tr>
+      <td width="34" valign="top" style="padding:10px 0 10px 12px;font-size:16px;color:#1d4ed8;">&#128737;</td>
+      <td style="padding:10px 12px 10px 6px;font-size:13px;color:#1f2937;">For your security, you will be asked to sign in to FMS and confirm your action. Opening this email link will not approve the transaction. These links work once, only for you, and expire {{ ttl_hours }} hours after this email was sent.</td>
+    </tr></table>
+  </td></tr>
+
+  {% if doc.view_url %}
+  <tr><td align="center" style="padding:16px 28px 0 28px;font-size:15px;">
+    <a href="{{ doc.view_url }}" target="_blank" rel="noopener" style="color:#1d4ed8;text-decoration:underline;">View document in FMS</a>
+  </td></tr>
+  {% endif %}
+
+  <tr><td class="fms-pad" style="padding:18px 28px 20px 28px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td align="center" style="border-top:1px solid #e5e7eb;padding-top:12px;font-size:12px;color:#4b5563;"><strong>Fleet Management System</strong> | This is an automated notification. Please do not reply to this email.</td>
+    </tr></table>
+  </td></tr>
+
+</table>
+</td></tr>
+</table>
+</body>
+</html>

@@ -782,6 +782,20 @@ def _seed_system_parameters() -> None:
          "https://fms.excellence.com), with no trailing slash. Used to "
          "build the 'Open this document' link in notification emails. "
          "Leave blank to omit that link rather than send a broken one."),
+        # Secure email approval (v329). Needs APP_PUBLIC_URL above: the
+        # Approve / Disapprove / Return buttons open the React app's
+        # /email-action page, and without a public URL the ordinary
+        # notification email is sent instead.
+        ("EMAIL_APPROVAL_ENABLED", "true", "BOOLEAN", "NOTIFICATIONS",
+         "Approval emails carry Approve / Disapprove / Return buttons. "
+         "Each opens a secure FMS page needing the approver's sign-in and "
+         "an explicit confirmation. Needs APP_PUBLIC_URL. Off: standard "
+         "notification email."),
+        ("EMAIL_APPROVAL_TOKEN_HOURS", "24", "INTEGER", "NOTIFICATIONS",
+         "How many hours an approval email's action links stay valid "
+         "(1-720). Each link also stops working once used, when the "
+         "approval step is decided by any means, or when a newer "
+         "approval email replaces it."),
 
         # ── Appearance ────────────────────────────────────────────────
         ("SIDEBAR_SKIN_DEFAULT", "classic", "STRING", "APPEARANCE",
@@ -1909,6 +1923,41 @@ def email_retry_failed():
         EmailOutboxService)
     count = EmailOutboxService().retry_failed()
     click.echo(f"Re-queued {count} failed email(s).")
+
+
+@email_cli.command("resend-approval")
+@click.argument("reference_table")
+@click.argument("reference_id", type=int)
+def email_resend_approval(reference_table, reference_id):
+    """Queue a fresh approval email (new action links) for a pending
+    document, to every approver eligible at its current level -- e.g.
+    after the links expired. Sending the new email revokes each
+    approver's previous links for that step, so only one set is ever
+    live per approver.
+
+    Example: flask email resend-approval purchase_requests 8
+    """
+    from app.core.approval.email_action.service import (
+        EmailApprovalService, queue_approval_email)
+    from app.core.approval.engine import ApprovalEngine
+    from app.core.approval.models import ApprovalInstance
+    from app.modules.user_management.models import User
+
+    instance = (ApprovalInstance.query
+                .filter_by(reference_table=reference_table,
+                           reference_id=reference_id, status="PENDING")
+                .order_by(ApprovalInstance.id.desc()).first())
+    if instance is None or EmailApprovalService.current_task(instance) is None:
+        click.echo("That document is not pending approval.")
+        return
+    engine = ApprovalEngine()
+    queued = 0
+    for user in User.query.filter_by(is_active=True).all():
+        if engine.is_eligible_approver(instance, user) \
+                and queue_approval_email(instance, user):
+            queued += 1
+    click.echo(f"Queued {queued} approval email(s). They are delivered by "
+               "`flask email send-pending`.")
 
 
 attachments_cli = AppGroup("attachments", help="Attachment storage diagnostics and recovery.")

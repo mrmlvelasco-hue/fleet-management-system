@@ -21,7 +21,14 @@ from app.core.models.audit_log import AuditLog
 # never edited, so an audit row per point would only double the writes.
 # Tracking sessions (start/stop) stay audited.
 _EXCLUDED_TABLES = {"audit_logs", "user_preferences",
-                    "vehicle_location_logs", "vehicle_last_locations"}
+                    "vehicle_location_logs", "vehicle_last_locations",
+                    # Email approval links: the generic CRUD audit would
+                    # copy token_hash into audit_logs.new_values. The
+                    # table is its own lifecycle record (issued/used/
+                    # revoked timestamps), and the decisions and refusals
+                    # are audited explicitly, without token material, by
+                    # app/core/approval/email_action/service.py.
+                    "email_action_tokens"}
 _registered = False
 
 

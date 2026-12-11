@@ -190,6 +190,81 @@ def _vr_entry():
         detail_fn=details, amount_attr="or_cr_cost")
 
 
+def _tire_entry():
+    from app.modules.transactions.tire_txn.models import TireTransaction
+    from app.modules.transactions.tire_txn.service import (
+        TireTransactionService)
+
+    def details(t):
+        tire = getattr(t, "tire", None)
+        return _pairs([
+            ("Vehicle", _vehicle_label(t)),
+            ("Action", getattr(t, "action", None)),
+            ("Date", _d(getattr(t, "transaction_date", None))),
+            ("Wheel Position", getattr(t, "wheel_position", None)),
+            ("Tire", getattr(tire, "serial_number", None) if tire else
+             getattr(t, "new_serial", None)),
+            ("Removal Reason", getattr(t, "removal_reason", None)),
+            ("Technician", getattr(t, "technician", None)),
+        ])
+
+    return ApprovalEntry(
+        label="Tire Transaction", permission="tire.view",
+        model=TireTransaction, service=TireTransactionService,
+        detail_fn=details, amount_attr="cost")
+
+
+def _battery_entry():
+    from app.modules.transactions.battery_txn.models import (
+        BatteryTransaction)
+    from app.modules.transactions.battery_txn.service import (
+        BatteryTransactionService)
+
+    def details(b):
+        battery = getattr(b, "battery", None)
+        return _pairs([
+            ("Vehicle", _vehicle_label(b)),
+            ("Action", getattr(b, "action", None)),
+            ("Date", _d(getattr(b, "transaction_date", None))),
+            ("Battery", getattr(battery, "serial_number", None) if battery
+             else getattr(b, "new_serial", None)),
+            ("Test Result", getattr(b, "test_result", None)),
+            ("Removal Reason", getattr(b, "removal_reason", None)),
+            ("Technician", getattr(b, "technician", None)),
+        ])
+
+    return ApprovalEntry(
+        label="Battery Transaction", permission="battery.view",
+        model=BatteryTransaction, service=BatteryTransactionService,
+        detail_fn=details, amount_attr="cost")
+
+
+def _invoice_entry():
+    from app.modules.transactions.maintenance_invoice.models import (
+        MaintenanceInvoice)
+    from app.modules.transactions.maintenance_invoice.service import (
+        MaintenanceInvoiceService)
+
+    def details(i):
+        mo = getattr(i, "maintenance_order", None)
+        return _pairs([
+            ("Maintenance Order", getattr(mo, "document_number", None)
+             if mo else None),
+            ("Vehicle", _vehicle_label(mo) if mo else None),
+            ("Supplier", getattr(i.vendor, "name", None)
+             if getattr(i, "vendor", None) else None),
+            ("Invoice No.", getattr(i, "invoice_number", None)),
+            ("Invoice Date", _d(getattr(i, "invoice_date", None))),
+            ("OR No.", getattr(i, "or_number", None)),
+            ("PO No.", getattr(i, "po_number", None)),
+        ])
+
+    return ApprovalEntry(
+        label="Service Invoice", permission="maintenanceinvoice.view",
+        model=MaintenanceInvoice, service=MaintenanceInvoiceService,
+        detail_fn=details, amount_attr="total_invoice_amount")
+
+
 REGISTRY = {
     "maintenance_orders": _mo_entry,
     "purchase_requests": _pr_entry,
@@ -212,6 +287,16 @@ REGISTRY = {
     # endpoints, which is why the document still opened fine on the
     # phone; only the action side needed this entry.
     "vehicle_registrations": _vr_entry,
+    # Added with email approval (v329): these three already run through
+    # the same ApprovalEngine (document types TIR, BAT, INV) and so
+    # already reached approvers' "For My Action" lists and notification
+    # emails, but this registry -- the one map from reference_table to
+    # "which service decides this document" -- did not carry them. That
+    # left them unactionable from the mobile Approval Details screen too;
+    # registering them here fixes both, with no new decision logic.
+    "tire_transactions": _tire_entry,
+    "battery_transactions": _battery_entry,
+    "maintenance_invoices": _invoice_entry,
 }
 
 #: Only the engine's own decisions are dispatchable. Without this

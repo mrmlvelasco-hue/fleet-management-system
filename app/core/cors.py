@@ -97,8 +97,11 @@ def init_cors(app):
         # enforce CORS; only a real browser does.
         if _is_credentialed_auth_route(request.path):
             response.headers["Access-Control-Allow-Credentials"] = "true"
+        # X-FMS-Action-Token: the email-approval page sends the link's
+        # token in this header rather than in a URL (v329), so it never
+        # lands in an access log.
         response.headers["Access-Control-Allow-Headers"] = \
-            "Authorization, Content-Type"
+            "Authorization, Content-Type, X-FMS-Action-Token"
         response.headers["Access-Control-Allow-Methods"] = \
             "GET, POST, PUT, PATCH, DELETE, OPTIONS"
         response.headers["Access-Control-Max-Age"] = "600"

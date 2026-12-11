@@ -75,6 +75,13 @@ class ApprovalAction(db.Model, BaseModel):
     action = db.Column(db.String(10), nullable=False)
     acted_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     remarks = db.Column(db.String(500))
+    # Channel the decision came through. NULL = the FMS screens (web,
+    # legacy Jinja or mobile) -- every row written before email approval
+    # existed, and every row still written by those screens. "EMAIL" =
+    # confirmed from an email approval link (EmailActionToken). Set by
+    # ApprovalEngine._record() from approval_source(), so no module
+    # service needed a new parameter.
+    source = db.Column(db.String(10), nullable=True)
     acted_at = db.Column(db.DateTime,
                          default=lambda: datetime.now(timezone.utc),
                          nullable=False)
@@ -126,3 +133,60 @@ class ApprovalTask(db.Model, BaseModel):
     assigned_role = db.relationship("Role")
     assigned_user = db.relationship("User", foreign_keys=[assigned_user_id])
     requester = db.relationship("User", foreign_keys=[requested_by])
+
+
+class EmailActionToken(db.Model, BaseModel):
+    """One single-use, action-bound credential carried by an approval
+    email's Approve / Disapprove / Return button.
+
+    Only a SHA-256 of the random token is stored; the raw value exists
+    in the email alone. A row is bound to exactly one approval task
+    (instance + level), one approver, and one action, so an Approve link
+    can never be replayed as a Disapprove, used by someone else, or used
+    after the step it was issued for has moved on.
+
+    Opening the link proves nothing by itself: execution additionally
+    needs the approver's own FMS sign-in, an explicit confirmation POST,
+    and every approval rule re-checked by the existing ApprovalEngine.
+    See app/core/approval/email_action/service.py.
+
+    Lifecycle history (issued / used / revoked) lives here; the decision
+    itself is recorded in approval_actions like any other approval, with
+    source="EMAIL". The two are linked by approval_action_id.
+    """
+    __tablename__ = "email_action_tokens"
+    token_hash = db.Column(db.String(64), nullable=False, unique=True,
+                           index=True)
+    approval_instance_id = db.Column(
+        db.Integer, db.ForeignKey("approval_instances.id"), nullable=False,
+        index=True)
+    approval_task_id = db.Column(
+        db.Integer, db.ForeignKey("approval_tasks.id"), nullable=False,
+        index=True)
+    document_type_id = db.Column(db.Integer,
+                                 db.ForeignKey("document_types.id"),
+                                 nullable=False)
+    reference_table = db.Column(db.String(100), nullable=False)
+    reference_id = db.Column(db.Integer, nullable=False)
+    level_number = db.Column(db.Integer, nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                        nullable=False, index=True)
+    # APPROVE | REJECT | RETURN -- the ApprovalAction vocabulary.
+    action = db.Column(db.String(10), nullable=False)
+    # ACTIVE | USED | REVOKED. Expiry is not a status: it is derived from
+    # expires_at at check time, so no job has to run for a link to die.
+    status = db.Column(db.String(10), nullable=False, default="ACTIVE",
+                       index=True)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    used_at = db.Column(db.DateTime, nullable=True)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+    # SUPERSEDED (a newer email replaced it) | SIBLING_USED (another of
+    # this step's links was used) | SEND_FAILED (its email never left)
+    revoke_reason = db.Column(db.String(20), nullable=True)
+    approval_action_id = db.Column(
+        db.Integer, db.ForeignKey("approval_actions.id"), nullable=True)
+
+    instance = db.relationship("ApprovalInstance")
+    task = db.relationship("ApprovalTask")
+    document_type = db.relationship("DocumentType")
+    user = db.relationship("User", foreign_keys=[user_id])

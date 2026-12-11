@@ -1,0 +1,43 @@
+FLEET MANAGEMENT SYSTEM - APPROVAL NEEDED
+
+Hello {{ recipient_name }},
+
+A document has been submitted and is now awaiting your approval{% if doc.level_label %} ({{ doc.level_label }}){% endif %}.
+
+{{ doc.type_label }}: {{ doc.document_number }}
+Status         : {{ doc.status_label }}
+{% if doc.requested_by %}Requested By   : {{ doc.requested_by }}
+{% endif %}{% if doc.department %}Department     : {{ doc.department }}
+{% endif %}{% if doc.date_submitted %}Date Submitted : {{ doc.date_submitted }}
+{% endif %}Approver       : {{ recipient_name }}
+{% if doc.headline %}{{ doc.headline.label }}: {{ doc.headline.value }}
+{% endif %}
+{% if doc.fields %}TRANSACTION DETAILS
+{% for f in doc.fields %}- {{ f.label }}: {{ f.value }}
+{% endfor %}
+{% endif %}{% if doc.table and doc.table.rows %}{{ doc.table.title|upper }}
+{% for row in doc.table.rows %}- {{ row|join(" | ") }}
+{% endfor %}
+{% endif %}{% for lst in doc.lists %}{{ lst.title|upper }}
+{% for item in lst["items"] %}  {{ loop.index }}. {{ item }}
+{% endfor %}
+{% endfor %}{% if doc.remarks %}REMARKS
+{{ doc.remarks }}
+
+{% endif %}{% if doc.attachments %}SUPPORTING DOCUMENTS ({{ doc.attachments|length }}) - open the document in FMS to view them
+{% for name in doc.attachments %}- {{ name }}
+{% endfor %}
+{% endif %}{% if doc.history %}APPROVAL HISTORY
+{% for h in doc.history %}- Level {{ h.level }} ({{ h.approver }}): {{ h.status }}{% if h.by %} by {{ h.by }}{% endif %}{% if h.at %} on {{ h.at }}{% endif %}{% if h.remarks %} - "{{ h.remarks }}"{% endif %}
+{% endfor %}
+{% endif %}
+ACTIONS
+{% for a in actions %}{{ a.label }}:
+{{ a.url }}
+
+{% endfor %}For your security, you will be asked to sign in to FMS and confirm your action. Opening a link will not approve the transaction. These links work once, only for you, and expire {{ ttl_hours }} hours after this email was sent.
+{% if doc.view_url %}
+View document in FMS: {{ doc.view_url }}
+{% endif %}
+--
+Fleet Management System | This is an automated notification. Please do not reply to this email.

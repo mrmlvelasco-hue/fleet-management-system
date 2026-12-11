@@ -167,6 +167,16 @@ def _send_notification_email_impl(user_id: int, event_code: str,
                    "address) — in-app notification still delivered.", user_id)
         return
 
+    # Secure email approval (v329): when this email asks THIS person to
+    # decide (they are an eligible approver of the level the document is
+    # waiting at), send the approval email with its action links instead
+    # of the informational template. Anyone else -- the submitter, prior
+    # approvers, a rule's ROLE recipient who cannot act -- keeps the
+    # existing template, unchanged.
+    if comment_id is None and _send_approval_email(
+            user, event_code, reference_table, reference_id):
+        return
+
     context = _build_notification_context(
         user, event_code, reference_table, reference_id, comment_id)
 
@@ -191,6 +201,59 @@ def _send_notification_email_impl(user_id: int, event_code: str,
         # Not an error worth retrying or alarming about — email just isn't
         # turned on. The in-app notification already reached the person.
         logger.info("Email not sent (not configured): %s", e)
+
+
+def _send_approval_email(user, event_code, reference_table,
+                         reference_id) -> bool:
+    """Send the action-link approval email if one applies. True when it
+    was sent (or email is simply not configured -- nothing else would
+    have been sent either); False to fall through to the ordinary
+    notification. A delivery failure revokes the links it carried and
+    re-raises, so the outbox retries with a freshly minted set."""
+    from app.core.approval.email_action.service import REQUEST_EVENTS
+    if event_code not in REQUEST_EVENTS:
+        return False
+    from app.core.approval.models import ApprovalInstance
+    from app.core.approval.email_action.mailer import render_approval_email
+    from app.core.approval.email_action.service import EmailApprovalService
+
+    instance = (ApprovalInstance.query
+                .filter_by(reference_table=reference_table,
+                           reference_id=reference_id, status="PENDING")
+                .order_by(ApprovalInstance.id.desc()).first())
+    if instance is None:
+        return False
+    try:
+        mail = render_approval_email(instance, user)
+    except Exception:  # noqa: BLE001 -- never lose the notification
+        logger.exception("Approval email could not be built for %s/%s; "
+                         "sending the standard notification instead.",
+                         reference_table, reference_id)
+        db.session.commit()
+        return False
+    if mail is None:
+        return False
+
+    svc = EmailApprovalService()
+    try:
+        EmailSenderService().send(to_email=user.email,
+                                  subject=mail["subject"],
+                                  body_html=mail["html"],
+                                  body_text=mail["text"])
+    except EmailNotConfiguredError as e:
+        svc.revoke_ids(mail["token_ids"], "SEND_FAILED")
+        db.session.commit()
+        logger.info("Approval email not sent (not configured): %s", e)
+        return True
+    except Exception:
+        svc.revoke_ids(mail["token_ids"], "SEND_FAILED")
+        db.session.commit()
+        raise
+    db.session.commit()
+    # Never the link or token -- only that an approval email went out.
+    logger.info("Approval email sent: user=%s event=%s ref=%s/%s",
+                user.id, event_code, reference_table, reference_id)
+    return True
 
 
 @celery.task(name="system_admin.send_notification_email", bind=True,
