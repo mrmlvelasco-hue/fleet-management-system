@@ -512,6 +512,27 @@ def dashboard_awaiting_approval(api_user):
             return jsonify({"error": "bad_request",
                             "message": "branch_id must be an integer."}), 400
 
+    combined = _awaiting_queue(api_user, branch_id)
+    total = len(combined)
+    items = combined[offset:offset + limit]
+
+    return jsonify({"items": items, "total": total, "offset": offset})
+
+
+def _awaiting_queue(api_user, branch_id=None):
+    """The whole "For Your Action List" queue, oldest wait first:
+    approval decisions, then documents returned to this person, then
+    their own drafts.
+
+    ONE builder for both callers -- /dashboard/awaiting-approval (pages)
+    and /dashboard/bootstrap (the first page, inlined to save a round
+    trip). They used to build items separately, and the bootstrap's
+    older copy produced a different item shape (`id` instead of
+    `task_id`; no `kind` / `reference_table` / `reference_id`). The
+    dashboard keys its rows on those fields, so every bootstrap row got
+    the same React key and four of them stayed on screen when Next
+    loaded page 2 -- reported as "Next adds to the list" (v330).
+    """
     from app.core.approval.task_service import ApprovalTaskService
     from app.core.approval.models import ApprovalInstance
     from app.core.reference_resolver import (get_worklist_labels,
@@ -626,11 +647,7 @@ def dashboard_awaiting_approval(api_user):
 
     draft_items = _draft_queue_items(api_user)
 
-    combined = approval_items + returned_items + draft_items
-    total = len(combined)
-    items = combined[offset:offset + limit]
-
-    return jsonify({"items": items, "total": total, "offset": offset})
+    return approval_items + returned_items + draft_items
 
 
 #: The modules that follow the shared BaseTransactionService recipe: a
@@ -851,27 +868,16 @@ def dashboard_bootstrap(api_user):
     awaiting = {"items": [], "total": 0}
     tasks = []
     try:
-        from flask import request as _req
-        # Reuse the same queue as /dashboard/awaiting-approval, first page only.
+        # The first page of /dashboard/awaiting-approval, built by the
+        # SAME function -- identical items, fields and total, so the page
+        # the dashboard draws first is interchangeable with the pages
+        # Next/Prev load (see _awaiting_queue for the v330 bug this was).
         from app.core.approval.task_service import ApprovalTaskService
-        from app.core.reference_resolver import get_worklist_labels, get_document_number
-        from app.modules.api.worklist import _task_url
-        from app.modules.user_management.models import User
+        queue = _awaiting_queue(api_user, branch_id)
+        awaiting = {"items": queue[:5], "total": len(queue)}
+        # Still needed below: the "For My Action" tiles group the raw
+        # approval tasks.
         tasks = ApprovalTaskService().list_for_user(api_user)
-        awaiting["total"] = len(tasks)
-        for t in tasks[:5]:
-            labels = get_worklist_labels(t.reference_table, t.reference_id)
-            document_number = t.document_number or get_document_number(
-                t.reference_table, t.reference_id)
-            awaiting["items"].append({
-                "id": t.id,
-                "document_number": document_number,
-                "document_type": labels.get("type"),
-                "plate_number": labels.get("plate"),
-                "level_number": t.level_number,
-                "url": _task_url(t),
-                "created_at": t.created_at.isoformat() if t.created_at else None,
-            })
     except Exception:
         awaiting = {"items": [], "total": 0}
 
