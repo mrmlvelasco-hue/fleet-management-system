@@ -208,9 +208,7 @@ def save_print_template(api_user, tid):
 
 # ── Backup ────────────────────────────────────────────────────────────────
 
-@bp.route("/admin/backup", methods=["GET"])
-@api_auth_required("backupconfig.view")
-def get_backup(api_user):
+def _backup_payload():
     from app.modules.system_admin.models import BackupConfig
     from app.modules.system_admin.services.backup_service import BackupService
     from app.modules.system_admin.services.system_parameter_service import (
@@ -234,6 +232,12 @@ def get_backup(api_user):
         "mysqldump_path": SystemParameterService().get("MYSQLDUMP_PATH", "") or "",
         "files": files,
     })
+
+
+@bp.route("/admin/backup", methods=["GET"])
+@api_auth_required("backupconfig.view")
+def get_backup(api_user):
+    return _backup_payload()
 
 
 @bp.route("/admin/backup", methods=["PUT", "PATCH"])
@@ -261,7 +265,12 @@ def save_backup(api_user):
             db.session.add(param)
         param.value = (p.get("mysqldump_path") or "").strip()
     db.session.commit()
-    return get_backup(api_user)
+    # NOT get_backup(api_user): that name is now the @api_auth_required-
+    # wrapped route. Calling a decorated view directly re-enters the
+    # decorator, which injects api_user as a keyword again on top of the
+    # one already passed positionally here -- see save_dashboard_config
+    # below for the same bug, caught live as a 500 on Dashboard Config.
+    return _backup_payload()
 
 
 @bp.route("/admin/backup/test", methods=["POST"])
@@ -333,9 +342,7 @@ def create_report_config(api_user):
 
 # ── Dashboard widget visibility ───────────────────────────────────────────
 
-@bp.route("/admin/dashboard-config", methods=["GET"])
-@api_auth_required("dashboardconfig.view")
-def get_dashboard_config(api_user):
+def _dashboard_config_payload(api_user):
     from app.modules.system_admin.models import (
         DashboardWidget, UserDashboardConfig)
     widgets = DashboardWidget.query.order_by(DashboardWidget.sort_order).all()
@@ -352,6 +359,12 @@ def get_dashboard_config(api_user):
             "visible": user_map.get(w.code, w.default_visible),
         } for w in widgets]
     })
+
+
+@bp.route("/admin/dashboard-config", methods=["GET"])
+@api_auth_required("dashboardconfig.view")
+def get_dashboard_config(api_user):
+    return _dashboard_config_payload(api_user)
 
 
 @bp.route("/admin/dashboard-config", methods=["PUT", "PATCH"])
@@ -372,7 +385,15 @@ def save_dashboard_config(api_user):
         else:
             cfg.is_visible = visible
     db.session.commit()
-    return get_dashboard_config(api_user)
+    # NOT get_dashboard_config(api_user): reported live as a 500 ("The
+    # FMS server ran into a problem") on every save, found while
+    # deactivating one widget. get_dashboard_config is the
+    # @api_auth_required-wrapped route; calling it directly re-enters
+    # that decorator, which authenticates the live request afresh and
+    # then calls the real function with api_user=user as a keyword --
+    # colliding with the api_user already passed positionally here
+    # ("got multiple values for argument 'api_user'").
+    return _dashboard_config_payload(api_user)
 
 
 # ── Data quality ──────────────────────────────────────────────────────────
